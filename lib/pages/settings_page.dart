@@ -1,15 +1,16 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // 🔥 用于读取剪贴板
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/rule.dart';
 import '../services/storage_service.dart';
 import '../services/kazumi_service.dart';
 import '../services/sync_service.dart';
 import '../services/selector_engine.dart';
-import '../services/bangumi_service.dart'; // 🔥 引入 BangumiService
+import '../services/bangumi_service.dart';
 import '../services/exceptions.dart';
+import '../utils/animeko_adapter.dart'; // 🔥 引入 Animeko 转换器
 import 'rule_edit_page.dart';
-import 'package:flutter/services.dart'; // 用于读取剪贴板
-import '../utils/animeko_adapter.dart'; // 引入刚写的转换器
 import 'debugger_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -26,7 +27,7 @@ class _SettingsPageState extends State<SettingsPage> {
   final _urlController = TextEditingController();
   final _userController = TextEditingController();
   final _passController = TextEditingController();
-  final _bgmUrlController = TextEditingController(); // 🔥 Bangumi 镜像控制器
+  final _bgmUrlController = TextEditingController();
   bool _syncing = false;
   bool _obscurePass = true;
 
@@ -34,59 +35,12 @@ class _SettingsPageState extends State<SettingsPage> {
   Map<String, bool> _checkingStatus = {};
   bool _checkingAll = false;
 
-// 智能导入规则
-Future<void> _importFromClipboard() async {
-  final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
-  if (clipboardData == null || clipboardData.text == null || clipboardData.text!.isEmpty) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('剪贴板为空，请先复制规则 JSON 字符串'), backgroundColor: Colors.orange),
-      );
-    }
-    return;
-  }
-
-  final jsonStr = clipboardData.text!;
-  try {
-    final jsonMap = jsonDecode(jsonStr) as Map<String, dynamic>;
-    
-    AnimeRule? newRule;
-
-    // 🔥 智能识别逻辑
-    if (jsonMap.containsKey('factoryId') || jsonMap.containsKey('searchConfig') || jsonMap.containsKey('arguments')) {
-      // 识别为 Animeko 规则
-      newRule = AnimekoAdapter.convert(jsonMap);
-    } else {
-      // 识别为 Kazumi 或普通规则
-      newRule = AnimeRule.fromJson(jsonMap);
-    }
-
-    if (newRule != null && newRule.baseUrl.isNotEmpty) {
-      await _storage.upsertRule(newRule);
-      await _loadRules();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('✅ 成功导入规则: ${newRule.name}'), backgroundColor: Colors.green),
-        );
-      }
-    } else {
-      throw Exception('解析后规则为空或缺少 BaseUrl');
-    }
-  } catch (e) {
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导入失败: 格式不正确或缺失字段 ($e)'), backgroundColor: Colors.red),
-      );
-    }
-  }
-}
-
   @override
   void initState() {
     super.initState();
     _loadRules();
     _loadWebdavSettings();
-    _loadBgmSettings(); // 🔥 加载 Bangumi 配置
+    _loadBgmSettings();
   }
 
   Future<void> _loadRules() async {
@@ -105,7 +59,6 @@ Future<void> _importFromClipboard() async {
     }
   }
 
-  // 🔥 加载 Bangumi 配置
   Future<void> _loadBgmSettings() async {
     final prefs = await SharedPreferences.getInstance();
     if (mounted) {
@@ -120,6 +73,54 @@ Future<void> _importFromClipboard() async {
     await prefs.setString('webdav_url', _urlController.text.trim());
     await prefs.setString('webdav_user', _userController.text.trim());
     await prefs.setString('webdav_pass', _passController.text.trim());
+  }
+
+  // ==================== 智能剪贴板导入 ====================
+  Future<void> _importFromClipboard() async {
+    final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
+    if (clipboardData == null || clipboardData.text == null || clipboardData.text!.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('剪贴板为空，请先复制规则 JSON 字符串'), backgroundColor: Colors.orange),
+        );
+      }
+      return;
+    }
+
+    final jsonStr = clipboardData.text!;
+    try {
+      // 兼容可能带有 Markdown 代码块标识的复制内容
+      final cleanJsonStr = jsonStr.replaceAll('```json', '').replaceAll('```', '').trim();
+      final jsonMap = jsonDecode(cleanJsonStr) as Map<String, dynamic>;
+      
+      AnimeRule? newRule;
+
+      // 🔥 智能识别逻辑：判断是否为 Animeko 格式
+      if (jsonMap.containsKey('factoryId') || jsonMap.containsKey('searchConfig') || jsonMap.containsKey('arguments')) {
+        newRule = AnimekoAdapter.convert(jsonMap);
+      } else {
+        // 识别为 Kazumi 或普通规则
+        newRule = AnimeRule.fromJson(jsonMap);
+      }
+
+      if (newRule != null && newRule.baseUrl.isNotEmpty) {
+        await _storage.upsertRule(newRule);
+        await _loadRules();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('✅ 成功导入规则: ${newRule.name}'), backgroundColor: Colors.green),
+          );
+        }
+      } else {
+        throw Exception('解析后规则为空或缺少 BaseUrl');
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导入失败: 格式不正确 ($e)'), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   // ==================== WebDAV 同步 ====================
@@ -355,7 +356,7 @@ Future<void> _importFromClipboard() async {
     _urlController.dispose();
     _userController.dispose();
     _passController.dispose();
-    _bgmUrlController.dispose(); // 🔥 销毁 Bangumi 控制器
+    _bgmUrlController.dispose();
     super.dispose();
   }
 
@@ -464,6 +465,18 @@ Future<void> _importFromClipboard() async {
               onPressed: _showKazumiRules,
             ),
           ),
+          
+          // 🔥 新增的剪贴板导入按钮
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.content_paste),
+              label: const Text('从剪贴板导入 JSON 规则'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48), foregroundColor: Colors.teal),
+              onPressed: _importFromClipboard,
+            ),
+          ),
+
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: OutlinedButton.icon(
@@ -474,15 +487,6 @@ Future<void> _importFromClipboard() async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => RuleEditPage(rule: AnimeRule.empty())));
                 _loadRules();
               },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: OutlinedButton.icon(
-              icon: const Icon(Icons.content_paste),
-              label: const Text('从剪贴板导入 JSON 规则'),
-              style: OutlinedButton.styleFrom(minimumSize: const Size(double.infinity, 48)),
-              onPressed: _importFromClipboard, // 🔥 绑定刚才的方法
             ),
           ),
           Padding(
@@ -501,7 +505,6 @@ Future<void> _importFromClipboard() async {
             padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Text('WebDAV 同步', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ),
-          // WebDAV 输入框
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Column(
@@ -549,8 +552,6 @@ Future<void> _importFromClipboard() async {
               ],
             ),
           ),
-          
-          // 🔥 新增的 Bangumi 配置区域
           const Divider(height: 32),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 4),

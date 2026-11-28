@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/search/search_provider.dart';
-import '../models/rule.dart';
-import '../services/xpath_service.dart'; // 如果需要 SearchResult
+import '../models/rule.dart'; // 🔥 修复：从 models/rule.dart 引入 SearchResult
 
 class SearchPage extends ConsumerStatefulWidget {
   final List<AnimeRule> rules;
-  final String? keyword; // 🔥 新增 keyword 参数
+  final String? keyword;
 
   const SearchPage({
     super.key, 
@@ -24,7 +23,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void initState() {
     super.initState();
-    // 🔥 核心修改：如果传入了 keyword，自动填入并触发搜索
     if (widget.keyword != null && widget.keyword!.isNotEmpty) {
       _controller.text = widget.keyword!;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -66,7 +64,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       ),
       body: Column(
         children: [
-          // 显示错误面板
           if (errors.isNotEmpty)
             Container(
               width: double.infinity,
@@ -79,7 +76,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 )).toList(),
               ),
             ),
-          
           Expanded(
             child: state.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -94,7 +90,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       title: Text(r.title),
                       subtitle: Text(r.rule.name),
                       onTap: () {
-                        // 接入详情页/播放页导航
+                        // 接入详情页或播放页
                       },
                     );
                   },

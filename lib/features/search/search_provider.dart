@@ -1,13 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/errors/app_failure.dart'; // 🔥 确保引入
+import '../../core/errors/app_failure.dart';
 import '../../core/providers.dart';
-import '../../models/rule.dart';
-import '../../services/xpath_service.dart'; // SearchResult 模型在这里
+import '../../models/rule.dart'; // 🔥 修复：从 models/rule.dart 引入 SearchResult
 import 'search_repository.dart';
 
 final searchProvider = AsyncNotifierProvider<SearchNotifier, List<SearchResult>>(SearchNotifier.new);
-
-// 用于在 UI 上展示错误面板
 final searchErrorsProvider = StateProvider<List<String>>((ref) => []);
 
 class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
@@ -29,7 +26,6 @@ class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
       final resp = responses[i];
       final ruleName = rules[i].name;
 
-      // 去重
       for (final res in resp.results) {
         final cleanTitle = res.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
         if (!seenTitles.contains(cleanTitle)) {
@@ -38,7 +34,6 @@ class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
         }
       }
 
-      // 收集错误信息
       if (resp.failure != null) {
         if (resp.failure is ChallengeFailure) {
           errors.add('[$ruleName] 需要人机验证或防爬拦截');

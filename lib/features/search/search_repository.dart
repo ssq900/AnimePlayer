@@ -1,5 +1,5 @@
 import 'dart:async';
-import '../../core/errors/app_failure.dart'; // 🔥 确保引入
+import '../../core/errors/app_failure.dart';
 import '../../models/rule.dart';
 import '../../services/selector_engine.dart';
 import '../../services/exceptions.dart';
@@ -26,7 +26,6 @@ class SearchRepository {
         } on TimeoutException {
           return SearchResultWithFailure([], NetworkFailure('搜索超时'));
         } on AppException catch (e) {
-          // 捕获底层抛出的异常
           return SearchResultWithFailure([], SourceUnavailableFailure(e.message));
         } catch (e) {
           final msg = e.toString();

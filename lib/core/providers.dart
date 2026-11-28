@@ -4,12 +4,9 @@ import '../services/storage_service.dart';
 import '../features/search/search_repository.dart';
 
 final selectorEngineProvider = Provider<SelectorEngine>((ref) => SelectorEngine());
-
 final storageServiceProvider = Provider<StorageService>((ref) => StorageService());
 
+// 🔥 修复：SearchRepository 只接收 SelectorEngine 这一个参数
 final searchRepositoryProvider = Provider<SearchRepository>((ref) {
-  return SearchRepository(
-    ref.watch(selectorEngineProvider),
-    ref.watch(storageServiceProvider), // 🔥 注入 StorageService
-  );
+  return SearchRepository(ref.watch(selectorEngineProvider));
 });

@@ -1,8 +1,8 @@
 import 'dart:async';
-import '../../core/errors/app_failure.dart';
+import '../../core/errors/app_failure.dart'; // 🔥 确保引入
 import '../../models/rule.dart';
 import '../../services/selector_engine.dart';
-import '../../services/storage_service.dart'; // 🔥 引入存储服务
+import '../../services/exceptions.dart';
 
 class SearchResultWithFailure {
   final List<SearchResult> results;
@@ -13,63 +13,34 @@ class SearchResultWithFailure {
 
 class SearchRepository {
   final SelectorEngine _engine;
-  final StorageService _storageService; // 🔥 注入存储服务
   final _pool = ConcurrentPool(maxConcurrent: 5);
 
-  SearchRepository(this._engine, this._storageService);
+  SearchRepository(this._engine);
 
   Future<List<SearchResultWithFailure>> searchAll(String keyword, List<AnimeRule> rules) async {
     final futures = rules.map((rule) {
       return _pool.run(() async {
         try {
-          final list = await _engine.search(rule, keyword)
-              .timeout(const Duration(seconds: 15));
-          
-          // 🔥 成功：更新健康度
-          _updateHealth(rule, true, '');
+          final list = await _engine.search(rule, keyword).timeout(const Duration(seconds: 15));
           return SearchResultWithFailure(list);
         } on TimeoutException {
-          _updateHealth(rule, false, 'NetworkFailure: 搜索超时', 'search');
           return SearchResultWithFailure([], NetworkFailure('搜索超时'));
+        } on AppException catch (e) {
+          // 捕获底层抛出的异常
+          return SearchResultWithFailure([], SourceUnavailableFailure(e.message));
         } catch (e) {
-          String reason = '未知错误';
-          if (e.toString().contains('验证') || e.toString().contains('403')) {
-            reason = 'ChallengeFailure: 需要人机验证';
-            _updateHealth(rule, false, reason, 'search');
+          final msg = e.toString();
+          if (msg.contains('验证') || msg.contains('403')) {
             return SearchResultWithFailure([], ChallengeFailure());
-          } else if (e.toString().contains('XPath') || e.toString().contains('CSS')) {
-            reason = 'ParseFailure: ${e.toString()}';
-            _updateHealth(rule, false, reason, 'search');
-            return SearchResultWithFailure([], ParseFailure(e.toString()));
+          } else if (msg.contains('解析') || msg.contains('XPath') || msg.contains('CSS')) {
+            return SearchResultWithFailure([], ParseFailure(msg));
           }
-          
-          _updateHealth(rule, false, reason, 'search');
-          return SearchResultWithFailure([], SourceUnavailableFailure(e.toString()));
+          return SearchResultWithFailure([], SourceUnavailableFailure(msg));
         }
       });
     }).toList();
 
     return Future.wait(futures);
-  }
-
-  // 🔥 核心：异步静默更新规则健康度
-  void _updateHealth(AnimeRule rule, bool isSuccess, String reason, [String stage = '']) {
-    final updatedRule = isSuccess
-        ? rule.copyWith(
-            successCount: rule.successCount + 1,
-            lastSuccessTime: DateTime.now().millisecondsSinceEpoch,
-            lastFailureReason: '',
-            lastFailureStage: '',
-          )
-        : rule.copyWith(
-            failCount: rule.failCount + 1,
-            lastFailureReason: reason,
-            lastFailureStage: stage,
-          );
-    // 异步保存，不阻塞搜索结果的返回
-    _storageService.upsertRule(updatedRule).catchError((e) {
-      print('更新规则健康度失败: $e');
-    });
   }
 }
 

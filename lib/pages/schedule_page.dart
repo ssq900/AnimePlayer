@@ -1,148 +1,180 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import '../models/rule.dart';
-import '../services/storage_service.dart';
-import '../services/selector_engine.dart';
-import '../services/notification_service.dart';
+import '../services/bangumi_service.dart';
+import 'bangumi_detail_page.dart';
 
 class SchedulePage extends StatefulWidget {
-  final List<AnimeRule> rules;
-  const SchedulePage({super.key, required this.rules});
+  const SchedulePage({super.key});
 
   @override
   State<SchedulePage> createState() => _SchedulePageState();
 }
 
 class _SchedulePageState extends State<SchedulePage> {
-  final _storage = StorageService();
-  List<ScheduleItem> _schedules = [];
-  bool _checking = false;
+  final _service = BangumiService();
+  List<BangumiCalendarDay> _calendar = [];
+  bool _isLoading = true;
+  String? _error;
+  int _selectedDayIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _selectedDayIndex = DateTime.now().weekday - 1;
+    _loadCalendar();
   }
 
-  Future<void> _load() async {
-    final items = await _storage.loadSchedules();
-    setState(() => _schedules = items);
-  }
-
-  Future<void> _checkUpdates() async {
-    setState(() => _checking = true);
-    final xpath = SelectorEngine();
-    int updatedCount = 0;
-
-    for (int i = 0; i < _schedules.length; i++) {
-      final item = _schedules[i];
-      final rule = widget.rules.firstWhere((r) => r.id == item.ruleId, orElse: () => AnimeRule.empty());
-      if (rule.name.isEmpty) continue;
-
-      try {
-        final episodes = await xpath.fetchEpisodes(rule, item.detailUrl);
-        if (episodes.isNotEmpty) {
-          final latest = episodes.last.title;
-          if (latest != item.lastEpisodeTitle && item.lastEpisodeTitle.isNotEmpty) {
-             updatedCount++;
-             await NotificationService.showUpdateNotification(item.animeTitle, latest);
-          }
-          _schedules[i] = ScheduleItem(
-            animeTitle: item.animeTitle,
-            detailUrl: item.detailUrl,
-            ruleId: item.ruleId,
-            weekday: item.weekday,
-            lastEpisodeTitle: latest,
-          );
-        }
-      } catch (_) {}
-    }
-    await _storage.saveSchedules(_schedules);
-    setState(() => _checking = false);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('检测完成，发现 $updatedCount 部番剧有更新')));
-    }
-  }
-
-  Future<void> _exportIcs() async {
-    final buffer = StringBuffer();
-    buffer.writeln('BEGIN:VCALENDAR');
-    buffer.writeln('VERSION:2.0');
-    buffer.writeln('PRODID:-//AnimeAggregator//CN');
-    
-    for (var item in _schedules) {
-      buffer.writeln('BEGIN:VEVENT');
-      buffer.writeln('SUMMARY:${item.animeTitle}');
-      buffer.writeln('RRULE:FREQ=WEEKLY;BYDAY=${['MO','TU','WE','TH','FR','SA','SU'][item.weekday - 1]}');
-      buffer.writeln('DESCRIPTION:通过 Anime Aggregator 导出');
-      buffer.writeln('END:VEVENT');
-    }
-    buffer.writeln('END:VCALENDAR');
-
+  Future<void> _loadCalendar() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/anime_schedule.ics');
-      await file.writeAsString(buffer.toString());
+      final data = await _service.fetchCalendar();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已导出到: ${file.path}')));
+        setState(() {
+          _calendar = data;
+          _isLoading = false;
+        });
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('导出失败: $e')));
+        setState(() {
+          _error = e.toString();
+          _isLoading = false;
+        });
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: Text('加载失败: $_error'));
+
+    // 计算当前季度的显示
+    final now = DateTime.now();
+    final season = (now.month / 3).ceil();
+    final seasonStr = ['冬', '春', '夏', '秋'][season - 1];
+
     return Scaffold(
+      backgroundColor: const Color(0xFFF5F5F5),
       appBar: AppBar(
-        title: const Text('追番日历'),
-        actions: [
-          IconButton(
-            icon: _checking ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync),
-            onPressed: _checking ? null : _checkUpdates,
-            tooltip: '检测更新',
-          ),
-          IconButton(
-            icon: const Icon(Icons.download),
-            onPressed: _exportIcs,
-            tooltip: '导出 ICS',
-          )
-        ],
+        title: Text('${now.year}年$seasonStr季新番', style: const TextStyle(fontWeight: FontWeight.normal)),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
       ),
-      body: _schedules.isEmpty 
-          ? const Center(child: Text('还没有加入日历的番剧。\n你可以去历史记录中长按添加。'))
-          : ListView.builder(
-              itemCount: 7,
+      body: Column(
+        children: [
+          // 星期 Tab
+          SizedBox(
+            height: 48,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              itemCount: _calendar.length,
               itemBuilder: (context, index) {
-                final weekday = index + 1;
-                final list = _schedules.where((e) => e.weekday == weekday).toList();
-                if (list.isEmpty) return const SizedBox.shrink();
-                final weekNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                      child: Text(weekNames[index], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                    ),
-                    ...list.map((item) => ListTile(
-                      title: Text(item.animeTitle),
-                      subtitle: Text('最新已知: ${item.lastEpisodeTitle}'),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red),
-                        onPressed: () async {
-                          setState(() => _schedules.remove(item));
-                          await _storage.saveSchedules(_schedules);
-                        },
+                final day = _calendar[index];
+                final isSelected = index == _selectedDayIndex;
+                return GestureDetector(
+                  onTap: () => setState(() => _selectedDayIndex = index),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: isSelected ? Colors.green : Colors.transparent,
+                          width: 3,
+                        ),
                       ),
-                    ))
-                  ],
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${['一', '二', '三', '四', '五', '六', '日'][index]}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        color: isSelected ? Colors.green : Colors.black87,
+                      ),
+                    ),
+                  ),
                 );
               },
             ),
+          ),
+          const Divider(height: 1),
+          // 番剧列表
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.all(12),
+              itemCount: _calendar[_selectedDayIndex].items.length,
+              itemBuilder: (context, index) {
+                final subject = _calendar[_selectedDayIndex].items[index];
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 封面
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.network(
+                          subject.imageUrl,
+                          width: 90,
+                          height: 126,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            width: 90, height: 126, color: Colors.grey.shade300,
+                            child: const Icon(Icons.broken_image),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      // 信息区
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              subject.nameCn.isNotEmpty ? subject.nameCn : subject.name,
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 6),
+                            // 制作人员与时间
+                            Text(
+                              '${subject.eps > 0 ? "${subject.eps}话 / " : ""}${subject.airDate} / ${subject.staff.isNotEmpty ? subject.staff : "暂无制作信息"}',
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 8),
+                            // 评分区
+                            Row(
+                              children: [
+                                const Icon(Icons.star, color: Colors.green, size: 16),
+                                const SizedBox(width: 4),
+                                Text(subject.score.toStringAsFixed(1), style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                                const SizedBox(width: 8),
+                                const Icon(Icons.bar_chart, color: Colors.blue, size: 16),
+                                const SizedBox(width: 4),
+                                Text('Rank ${subject.rank > 0 ? subject.rank : "暂无"}', style: const TextStyle(color: Colors.blue, fontSize: 12)),
+                                const Spacer(),
+                                Text('评分人数: ${subject.ratingTotal}', style: const TextStyle(color: Colors.grey, fontSize: 12)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

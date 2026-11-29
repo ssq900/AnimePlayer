@@ -8,7 +8,9 @@ import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart' as xml;
 import 'package:xml/xpath.dart';
 import '../models/rule.dart';
+import '../utils/json_path_util.dart';
 import 'exceptions.dart';
+import 'media_sniffer.dart'; // 🔥 引入 WebView 嗅探器
 
 // 安全获取 XML 节点的纯文本
 extension XmlNodeExt on xml.XmlNode {
@@ -133,10 +135,43 @@ class SelectorEngine {
 
     final rawHtml = await fetchHtml(searchUrl, strategy: rule.fetchStrategy);
 
+    // 🔥 路由 1：JSON 解析
+    if (rule.isJsonBased) {
+      return _searchWithJson(rawHtml, rule, keyword);
+    }
+
+    // 🔥 路由 2：CSS 解析
     if (rule.isCssBased && rule.searchSelectorCss.isNotEmpty) {
       return _searchWithCss(rawHtml, rule, keyword);
-    } else {
-      return _searchWithXPath(rawHtml, rule, keyword);
+    } 
+    
+    // 🔥 路由 3：XPath 兜底
+    return _searchWithXPath(rawHtml, rule, keyword);
+  }
+
+  List<SearchResult> _searchWithJson(String rawJson, AnimeRule rule, String keyword) {
+    try {
+      final data = jsonDecode(rawJson);
+      
+      final listData = JsonPathUtil.extractList(data, rule.searchSelectorCss);
+      if (listData.isEmpty) throw ParseException('JSON 列表中未找到数据: ${rule.searchSelectorCss}');
+
+      final results = <SearchResult>[];
+      for (final item in listData) {
+        final title = JsonPathUtil.extractString(item, rule.animeLinkSelectorCss);
+        final link = JsonPathUtil.extractString(item, rule.episodeListSelectorCss);
+
+        if (title.isEmpty || link.isEmpty) continue;
+
+        results.add(SearchResult(
+          title: title.replaceAll(RegExp(r'\s+'), ' ').trim(),
+          link: _absolute(rule.baseUrl, link),
+          rule: rule,
+        ));
+      }
+      return results;
+    } catch (e) {
+      throw ParseException('JSON 解析失败: $e');
     }
   }
 
@@ -176,6 +211,8 @@ class SelectorEngine {
 
   // ==================== 3. 提取剧集列表 ====================
   Future<List<EpisodeItem>> fetchEpisodes(AnimeRule rule, String detailUrl) async {
+    if (rule.isJsonBased) return [];
+
     final rawHtml = await fetchHtml(detailUrl, strategy: rule.fetchStrategy);
 
     if (rule.isCssBased && rule.episodeListSelectorCss.isNotEmpty) {
@@ -198,28 +235,44 @@ class SelectorEngine {
     }
   }
 
-  // ==================== 4. 解析播放地址 ====================
+  // ==================== 4. 解析播放地址（含终极嗅探兜底） ====================
   Future<String> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
-    if (rule.episodeLinkSelector.trim().isEmpty && rule.episodeLinkSelectorCss.trim().isEmpty) {
-      return episodeUrl;
+    // 1. 尝试走常规规则解析
+    if (rule.episodeLinkSelector.trim().isNotEmpty || rule.episodeLinkSelectorCss.trim().isNotEmpty) {
+      try {
+        final rawHtml = await fetchHtml(episodeUrl, strategy: rule.fetchStrategy);
+        String extractedUrl = episodeUrl;
+
+        if (rule.isCssBased && rule.episodeLinkSelectorCss.isNotEmpty) {
+          final doc = html_parser.parse(rawHtml);
+          final el = doc.querySelector(rule.episodeLinkSelectorCss);
+          if (el != null) {
+            extractedUrl = el.attributes['href'] ?? el.attributes['src'] ?? episodeUrl;
+          }
+        } else {
+          final doc = _parseHtmlToXmlDoc(rawHtml);
+          final nodes = doc.xpath(_normalizeXpath(rule.episodeLinkSelector));
+          final el = nodes.whereType<xml.XmlElement>().firstOrNull;
+          if (el != null) {
+            extractedUrl = el.getAttribute('href') ?? el.getAttribute('src') ?? episodeUrl;
+          }
+        }
+
+        // 如果提取出来的地址直接包含 .m3u8 或 .mp4，大功告成，直接返回
+        if (extractedUrl.contains('.m3u8') || extractedUrl.contains('.mp4')) {
+          return _absolute(rule.baseUrl, extractedUrl);
+        }
+        // 如果提取出来的是个网页地址，更新目标，准备去嗅探它
+        episodeUrl = _absolute(rule.baseUrl, extractedUrl);
+      } catch (e) {
+        debugPrint('[SelectorEngine] 规则解析失败，准备降级嗅探: $e');
+      }
     }
 
-    final rawHtml = await fetchHtml(episodeUrl, strategy: rule.fetchStrategy);
-
-    if (rule.isCssBased && rule.episodeLinkSelectorCss.isNotEmpty) {
-      final doc = html_parser.parse(rawHtml);
-      final el = doc.querySelector(rule.episodeLinkSelectorCss);
-      if (el == null) throw ParseException('未找到播放地址 (CSS)');
-      final href = el.attributes['href'] ?? el.attributes['src'] ?? '';
-      return href.isEmpty ? episodeUrl : _absolute(rule.baseUrl, href);
-    } else {
-      final doc = _parseHtmlToXmlDoc(rawHtml);
-      final nodes = doc.xpath(_normalizeXpath(rule.episodeLinkSelector));
-      final el = nodes.whereType<xml.XmlElement>().firstOrNull;
-      if (el == null) throw ParseException('未找到播放地址 (XPath)');
-      final href = el.getAttribute('href') ?? el.getAttribute('src') ?? '';
-      return href.isEmpty ? episodeUrl : _absolute(rule.baseUrl, href);
-    }
+    // 2. 🔥 终极兜底：启用 WebView 拦截嗅探
+    debugPrint('[SelectorEngine] 启用 WebView 媒体流嗅探: $episodeUrl');
+    final sniffer = MediaSniffer();
+    return await sniffer.sniffMediaUrl(episodeUrl);
   }
 
   // ==================== 调试器专用公开接口 ====================
@@ -234,7 +287,6 @@ class SelectorEngine {
       return [];
     }
   }
-  // =========================================================
 
   // ==================== 工具类与兼容层 ====================
   xml.XmlDocument _parseHtmlToXmlDoc(String rawHtml) {
@@ -256,7 +308,12 @@ class SelectorEngine {
       },
     );
 
-    return xml.XmlDocument.parse(cleaned);
+    try {
+      return xml.XmlDocument.parse(cleaned);
+    } catch (e) {
+      debugPrint('[SelectorEngine] XML 解析崩溃: $e');
+      throw ParseException('网页 HTML 标签极度不规范 (XML解析崩溃)，建议改用 CSS 规则或更换此源');
+    }
   }
 
   String _normalizeXpath(String xpath) {

@@ -2,56 +2,67 @@ import 'package:flutter/foundation.dart';
 import '../models/rule.dart';
 
 class AnimekoAdapter {
-  /// 尝试将 Animeko 的 JSON 转换为 AnimePlayer 的 AnimeRule
   static AnimeRule? convert(Map<String, dynamic> json) {
     try {
-      // 兼容不同版本的 Animeko 导出格式
-      final Map<String, dynamic> args = json['arguments'] != null
-          ? json['arguments'] as Map<String, dynamic>
-          : json;
+      final Map<String, dynamic> args = json['arguments'] != null ? json['arguments'] as Map<String, dynamic> : json;
+      final name = json['factoryId'] ?? args['name'] ?? args['id'] ?? '导入的 Animeko 源';
 
-      // 提取基础信息
-      final name = json['factoryId'] ?? args['name'] ?? '导入的 Animeko 源';
-      final searchConfig = args['searchConfig'] as Map<String, dynamic>? ?? {};
-      final searchUrl = searchConfig['searchUrl'] as String? ?? '';
+      final searchConfig = args['searchConfig'] as Map<String, dynamic>? ?? args['search'] as Map<String, dynamic>? ?? args;
 
-      // 提取搜索容器与条目选择器
-      final subjectFormat = searchConfig['selectorSubjectFormatIndexed'] as Map<String, dynamic>? ?? searchConfig;
-      
-      String containerCss = subjectFormat['selectSubjectFormat'] as String? ?? '';
-      final titleCss = subjectFormat['selectNames'] as String? ?? '';
-      final linkCss = subjectFormat['selectLinks'] as String? ?? '';
+      // 1. 寻找搜索 URL
+      String searchUrl = searchConfig['searchUrl'] as String? ?? searchConfig['url'] as String? ?? '';
+      if (searchUrl.isEmpty) searchUrl = 'https://api.example.com/search?q={keyword}';
 
-      // 如果找不到容器，做个简单降级推断
-      if (containerCss.isEmpty && titleCss.isNotEmpty) {
-        containerCss = titleCss.split(' ').first;
+      String baseUrl = searchUrl.contains('{keyword}') ? searchUrl.split('{keyword}').first : searchUrl;
+      if (baseUrl.endsWith('?') || baseUrl.endsWith('&')) {
+        baseUrl = baseUrl.substring(0, baseUrl.length - 1);
       }
 
-      // 提取剧集列表选择器
-      final channelFormat = searchConfig['selectorChannelFormatFlattened'] as Map<String, dynamic>? ?? {};
-      final episodeCss = channelFormat['selectEpisodesFromList'] as String? ?? '';
+      // 2. 🔥 识别是否为 JSON-PATH 格式
+      final jsonPathFormat = searchConfig['selectorSubjectFormatJsonPathIndexed'] as Map<String, dynamic>?;
+      final isJson = jsonPathFormat != null;
 
-      if (searchUrl.isEmpty) return null;
+      String container = '';
+      String titleField = '';
+      String linkField = '';
+
+      if (isJson) {
+        container = jsonPathFormat['selectSubjects'] as String? ?? '';
+        titleField = jsonPathFormat['selectNames'] as String? ?? '';
+        linkField = jsonPathFormat['selectLinks'] as String? ?? '';
+      } else {
+        // 传统 HTML CSS 格式
+        final subjectFormat = searchConfig['selectorSubjectFormatIndexed'] as Map<String, dynamic>? ?? searchConfig['selectorSubjectFormat'] as Map<String, dynamic>? ?? searchConfig;
+        container = subjectFormat['selectSubjectFormat'] as String? ?? '';
+        titleField = subjectFormat['selectNames'] as String? ?? '';
+        linkField = subjectFormat['selectLinks'] as String? ?? '';
+        if (container.isEmpty && titleField.isNotEmpty) container = titleField.split(' ').first;
+        if (container.isEmpty) container = 'body';
+      }
+
+      // 3. 剧集列表选择器（JSON 接口通常不需要传统的剧集请求，这里留空）
+      final channelFormat = searchConfig['selectorChannelFormatFlattened'] as Map<String, dynamic>? ?? searchConfig['selectorChannelFormat'] as Map<String, dynamic>? ?? {};
+      String episodeCss = channelFormat['selectEpisodesFromList'] as String? ?? '';
 
       return AnimeRule(
         id: DateTime.now().millisecondsSinceEpoch.toString(),
         name: name,
-        baseUrl: searchUrl.replaceAll('{keyword}', ''),
-        // XPath 字段留空
+        baseUrl: baseUrl,
         searchSelector: '',
         animeLinkSelector: '',
         episodeListSelector: '',
         episodeLinkSelector: '',
-        // 🔥 关键：填入提取出的 CSS 选择器
-        searchSelectorCss: containerCss.isNotEmpty ? containerCss : 'body',
-        animeLinkSelectorCss: linkCss.isNotEmpty ? linkCss : titleCss,
-        episodeListSelectorCss: episodeCss,
-        episodeLinkSelectorCss: '', 
-        isCssBased: true, // 强制启用 CSS 引擎
+        // 统一存放在 CSS 字段中：如果是 JSON，则存 JSONPath 和 Key 名
+        searchSelectorCss: container,
+        animeLinkSelectorCss: titleField,
+        episodeListSelectorCss: linkField, 
+        episodeLinkSelectorCss: episodeCss, 
+        isCssBased: !isJson, // 如果是 JSON，则不走 HTML 的 CSS 解析
+        isJsonBased: isJson, // 🔥 打上 JSON 标记
         fetchStrategy: 'direct',
       );
-    } catch (e) {
-      debugPrint('[AnimekoAdapter] 规则转换失败: $e');
+    } catch (e, stack) {
+      debugPrint('[AnimekoAdapter] 规则转换失败: $e\n$stack');
       return null;
     }
   }

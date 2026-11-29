@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/rule.dart';
 import '../services/storage_service.dart';
-import '../core/exceptions.dart'; // 引入异常类
 
 class RuleEditPage extends StatefulWidget {
   final AnimeRule rule;
@@ -12,69 +11,79 @@ class RuleEditPage extends StatefulWidget {
 }
 
 class _RuleEditPageState extends State<RuleEditPage> {
+  final _formKey = GlobalKey<FormState>();
   final _storage = StorageService();
-  late final TextEditingController _name;
-  late final TextEditingController _baseUrl;
-  late final TextEditingController _search;
-  late final TextEditingController _animeLink;
-  late final TextEditingController _episodeList;
-  late final TextEditingController _episodeLink;
+
+  late TextEditingController _nameCtrl;
+  late TextEditingController _baseUrlCtrl;
+  late TextEditingController _searchSelectorCtrl;
+  late TextEditingController _animeLinkSelectorCtrl;
+  late TextEditingController _episodeListSelectorCtrl;
+  late TextEditingController _episodeLinkSelectorCtrl;
+  
+  String _fetchStrategy = 'direct';
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    _name = TextEditingController(text: widget.rule.name);
-    _baseUrl = TextEditingController(text: widget.rule.baseUrl);
-    _search = TextEditingController(text: widget.rule.searchSelector);
-    _animeLink = TextEditingController(text: widget.rule.animeLinkSelector);
-    _episodeList = TextEditingController(text: widget.rule.episodeListSelector);
-    _episodeLink = TextEditingController(text: widget.rule.episodeLinkSelector);
+    _nameCtrl = TextEditingController(text: widget.rule.name);
+    _baseUrlCtrl = TextEditingController(text: widget.rule.baseUrl);
+    _searchSelectorCtrl = TextEditingController(text: widget.rule.searchSelector);
+    _animeLinkSelectorCtrl = TextEditingController(text: widget.rule.animeLinkSelector);
+    _episodeListSelectorCtrl = TextEditingController(text: widget.rule.episodeListSelector);
+    _episodeLinkSelectorCtrl = TextEditingController(text: widget.rule.episodeLinkSelector);
+    _fetchStrategy = widget.rule.fetchStrategy;
   }
 
   @override
   void dispose() {
-    _name.dispose();
-    _baseUrl.dispose();
-    _search.dispose();
-    _animeLink.dispose();
-    _episodeList.dispose();
-    _episodeLink.dispose();
+    _nameCtrl.dispose();
+    _baseUrlCtrl.dispose();
+    _searchSelectorCtrl.dispose();
+    _animeLinkSelectorCtrl.dispose();
+    _episodeListSelectorCtrl.dispose();
+    _episodeLinkSelectorCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    final rule = AnimeRule(
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _isSaving = true);
+
+    final newRule = AnimeRule(
       id: widget.rule.id,
-      name: _name.text.trim(),
-      baseUrl: _baseUrl.text.trim(),
-      searchSelector: _search.text.trim(),
-      animeLinkSelector: _animeLink.text.trim(),
-      episodeListSelector: _episodeList.text.trim(),
-      episodeLinkSelector: _episodeLink.text.trim(),
+      name: _nameCtrl.text.trim(),
+      baseUrl: _baseUrlCtrl.text.trim(),
+      searchSelector: _searchSelectorCtrl.text.trim(),
+      animeLinkSelector: _animeLinkSelectorCtrl.text.trim(),
+      episodeListSelector: _episodeListSelectorCtrl.text.trim(),
+      episodeLinkSelector: _episodeLinkSelectorCtrl.text.trim(),
+      // 继承原有的 CSS 和 JSON 配置，防止编辑后丢失
+      searchSelectorCss: widget.rule.searchSelectorCss,
+      animeLinkSelectorCss: widget.rule.animeLinkSelectorCss,
+      episodeListSelectorCss: widget.rule.episodeListSelectorCss,
+      episodeLinkSelectorCss: widget.rule.episodeLinkSelectorCss,
+      isCssBased: widget.rule.isCssBased,
+      isJsonBased: widget.rule.isJsonBased,
+      fetchStrategy: _fetchStrategy, // 🔥 保存策略
+      successCount: widget.rule.successCount,
+      failCount: widget.rule.failCount,
     );
 
     try {
-      // 核心改进：调用模型层进行校验
-      rule.validate(); 
-      
-      final success = await _storage.upsertRule(rule);
-      if (success) {
-        if (mounted) Navigator.pop(context);
-      } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('保存规则失败，请检查磁盘空间'), backgroundColor: Colors.red),
-          );
-        }
+      await _storage.upsertRule(newRule);
+      if (mounted) {
+        Navigator.pop(context, true); // 返回 true 通知上一页刷新
       }
     } catch (e) {
-      // 捕获校验失败或存储异常
       if (mounted) {
-        String msg = e is RuleFormatException ? e.message : e.toString();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg), backgroundColor: Colors.red, duration: const Duration(seconds: 3)),
+          SnackBar(content: Text('保存失败: $e'), backgroundColor: Colors.red),
         );
       }
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
     }
   }
 
@@ -82,65 +91,105 @@ class _RuleEditPageState extends State<RuleEditPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.rule.name.isEmpty ? '新建规则' : '编辑规则'),
+        title: Text(widget.rule.id.isEmpty ? '添加规则' : '编辑规则'),
         actions: [
-          TextButton(onPressed: _save, child: const Text('保存')),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _field(_name, '规则名称', '例如：示例站'),
-          const SizedBox(height: 12),
-          _field(
-            _baseUrl,
-            'Base URL',
-            '搜索页 URL，可用 {keyword} 占位；例如 https://example.com/search?q={keyword}',
-          ),
-          const SizedBox(height: 12),
-          _field(
-            _search,
-            '搜索结果容器选择器',
-            'CSS 或 XPath 选择器，例如 .search-result-list 或 //div[@class="list"]',
-          ),
-          const SizedBox(height: 12),
-          _field(
-            _animeLink,
-            '番剧条目选择器',
-            '容器内每个番剧对应的选择器，例如 li.item 或 //li/a',
-          ),
-          const SizedBox(height: 12),
-          _field(
-            _episodeList,
-            '剧集列表选择器',
-            '详情页中剧集条目的选择器，例如 .episode-list a',
-          ),
-          const SizedBox(height: 12),
-          _field(
-            _episodeLink,
-            '剧集链接选择器',
-            '剧集页中视频/播放链接的选择器，例如 video, source, a.play-btn',
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            '注意：v2.0 已原生支持 Kazumi 的 XPath 语法。如果你的规则是从社区直接复制的，可以直接粘贴 // 开头的 XPath 代码，系统会自动进行解析。',
-            style: TextStyle(fontSize: 12, color: Colors.grey),
+          IconButton(
+            icon: _isSaving 
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.save),
+            onPressed: _isSaving ? null : _save,
           ),
         ],
       ),
-    );
-  }
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextFormField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: '规则名称 (必填)',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => v == null || v.trim().isEmpty ? '请输入名称' : null,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _baseUrlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Base URL (必填)',
+                hintText: 'https://example.com/search?q={keyword}',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => v == null || v.trim().isEmpty ? '请输入 Base URL' : null,
+            ),
+            const SizedBox(height: 16),
+            
+            // 🔥 新增：抓取策略下拉框
+            DropdownButtonFormField<String>(
+              value: _fetchStrategy,
+              decoration: const InputDecoration(
+                labelText: '抓取策略 (防反爬)',
+                border: OutlineInputBorder(),
+                helperText: '遇到搜索全红报错时，尝试切换为 WebView',
+              ),
+              items: const [
+                DropdownMenuItem(value: 'direct', child: Text('直连 (极速 HTTP)')),
+                DropdownMenuItem(value: 'webview', child: Text('无头浏览器 (WebView)')),
+                DropdownMenuItem(value: 'iframe', child: Text('特殊嵌套页 (iframe)')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _fetchStrategy = v);
+              },
+            ),
+            const SizedBox(height: 16),
+            
+            const Divider(),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('XPath 解析规则（若该源已被自动转换为 CSS/JSON 模式，则以下内容可留空）', 
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+            ),
 
-  Widget _field(TextEditingController c, String label, String hint) {
-    return TextField(
-      controller: c,
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        border: const OutlineInputBorder(),
-        alignLabelWithHint: true,
+            TextFormField(
+              controller: _searchSelectorCtrl,
+              decoration: const InputDecoration(
+                labelText: '搜索结果容器选择器',
+                hintText: '//div[@class="list"]',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _animeLinkSelectorCtrl,
+              decoration: const InputDecoration(
+                labelText: '番剧条目选择器',
+                hintText: '//a',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _episodeListSelectorCtrl,
+              decoration: const InputDecoration(
+                labelText: '剧集列表选择器',
+                hintText: '//ul[@id="play-list"]//a',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _episodeLinkSelectorCtrl,
+              decoration: const InputDecoration(
+                labelText: '视频播放链接选择器',
+                hintText: '//video/@src',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
       ),
-      maxLines: 2,
     );
   }
 }

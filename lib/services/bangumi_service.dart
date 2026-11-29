@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
 
 // ==================== 数据模型 ====================
 class BangumiSubject {
@@ -11,6 +12,10 @@ class BangumiSubject {
   final double score;
   final String summary;
   final int rank;
+  final int ratingTotal; // 评分人数
+  final String airDate;  // 放送日期
+  final int eps;         // 总集数
+  final String staff;    // 制作人员/简介
 
   BangumiSubject({
     required this.id,
@@ -20,15 +25,36 @@ class BangumiSubject {
     required this.score,
     required this.summary,
     required this.rank,
+    this.ratingTotal = 0,
+    this.airDate = '',
+    this.eps = 0,
+    this.staff = '',
   });
 
   factory BangumiSubject.fromJson(Map<String, dynamic> j) {
+    // 1. 处理图片代理
     final images = j['images'] as Map<String, dynamic>?;
     String imageUrl = images?['large'] ?? images?['common'] ?? '';
-    
-    // 🔥 图片 CDN 代理：国内直连 lain.bgm.tv 很慢，套一层免费图片代理
     if (imageUrl.isNotEmpty && imageUrl.contains('lain.bgm.tv')) {
       imageUrl = imageUrl.replaceFirst('https://lain.bgm.tv', 'https://wsrv.nl/?url=lain.bgm.tv');
+    }
+
+    // 2. 处理评分与人数
+    final rating = j['rating'] as Map<String, dynamic>? ?? {};
+    final total = rating['total'] ?? 0;
+
+    // 3. 处理放送日期
+    String dateStr = j['air_date']?.toString() ?? '';
+    if (dateStr.isEmpty && j['date'] != null) dateStr = j['date'].toString();
+
+    // 4. 处理集数
+    int episodeCount = j['eps'] ?? j['total_episodes'] ?? 0;
+
+    // 5. 提取制作人员 (取前 3 位)
+    String staffStr = '';
+    if (j['staff'] != null && j['staff'] is List) {
+      final staffList = j['staff'] as List;
+      staffStr = staffList.take(3).map((e) => e['name'] ?? '').where((e) => e.isNotEmpty).join(' / ');
     }
 
     return BangumiSubject(
@@ -36,9 +62,13 @@ class BangumiSubject {
       name: j['name'] ?? '',
       nameCn: j['name_cn'] ?? '',
       imageUrl: imageUrl,
-      score: (j['rating']?['score'] ?? 0).toDouble(),
+      score: (rating['score'] ?? 0).toDouble(),
       summary: j['summary'] ?? '',
-      rank: j['rating']?['rank'] ?? 0,
+      rank: rating['rank'] ?? 0,
+      ratingTotal: total,
+      airDate: dateStr,
+      eps: episodeCount,
+      staff: staffStr,
     );
   }
 }
@@ -47,45 +77,45 @@ class BangumiCalendarDay {
   final int weekdayId;
   final String weekdayCn;
   final List<BangumiSubject> items;
-  BangumiCalendarDay({required this.weekdayId, required this.weekdayCn, required this.items});
+  
+  BangumiCalendarDay({
+    required this.weekdayId,
+    required this.weekdayCn,
+    required this.items,
+  });
 }
 
 // ==================== API 服务 ====================
 class BangumiService {
   static const defaultBaseUrl = 'https://api.bgm.tv';
   
-  // 🔥 内置高可用镜像池（国内可用，完美兼容 BGM 官方 API）
+  // 内置高可用镜像池
   static const _mirrorHosts = [
     'https://api.bgm.tv',                 // 官方
-    'https://api.bangumi.lol',            // 社区高速反代 1
-    'https://bgmapi.animes.garden',       // 社区高速反代 2
-    'https://api.animeko.org',            // Animeko 官方节点 (部分接口兼容)
+    'https://api.bangumi.lol',            // 社区反代 1
+    'https://bgmapi.animes.garden',       // 社区反代 2
+    'https://api.animeko.org',            // Animeko 节点
   ];
 
-  static String? _fastestHost; // 缓存测速后的最快节点
+  static String? _fastestHost;
 
   static const _headers = {
     'User-Agent': 'AnimePlayer/1.0 (https://github.com/ssq900/AnimePlayer)',
     'Accept': 'application/json',
   };
 
-  /// 获取可用 BaseUrl：优先用户配置，其次自动测速
   Future<String> _getBaseUrl() async {
-    // 1. 检查用户是否在设置里手动指定了镜像
     final prefs = await SharedPreferences.getInstance();
     final customUrl = prefs.getString('bangumi_api_url');
     if (customUrl != null && customUrl.isNotEmpty && customUrl != defaultBaseUrl) {
       return customUrl.replaceAll(RegExp(r'/$'), '');
     }
 
-    // 2. 如果内存里已经有测好的最快节点，直接用
     if (_fastestHost != null) return _fastestHost!;
 
-    // 3. 并发测速
     try {
       final fastest = await Future.any(
         _mirrorHosts.map((host) async {
-          // 用一个极轻量的接口测速
           final resp = await http.get(Uri.parse('$host/calendar'), headers: _headers)
               .timeout(const Duration(seconds: 3));
           if (resp.statusCode == 200) return host;
@@ -95,13 +125,11 @@ class BangumiService {
       _fastestHost = fastest;
       return fastest;
     } catch (_) {
-      // 如果全部超时，硬着头皮返回官方/第一个
       _fastestHost = _mirrorHosts.first;
       return _fastestHost!;
     }
   }
 
-  /// 核心请求方法，带自动重试与节点切换
   Future<dynamic> _request(String path, {bool isPost = false, Map<String, dynamic>? body}) async {
     final baseUrl = await _getBaseUrl();
     final url = Uri.parse('$baseUrl$path');
@@ -111,12 +139,9 @@ class BangumiService {
           ? await http.post(url, headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body))
           : await http.get(url, headers: _headers);
 
-      if (resp.statusCode != 200) {
-        throw Exception('HTTP ${resp.statusCode}');
-      }
+      if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
       return jsonDecode(utf8.decode(resp.bodyBytes));
     } catch (e) {
-      // 🔥 如果是网络错误，清空测速缓存，下次重试换节点
       _fastestHost = null;
       throw Exception('网络请求失败，请尝试在设置中更换镜像节点。错误信息: $e');
     }
@@ -138,11 +163,12 @@ class BangumiService {
         items: items,
       ));
     }
+    // 确保按周一至周日排序
+    result.sort((a, b) => a.weekdayId.compareTo(b.weekdayId));
     return result;
   }
 
   Future<List<BangumiSubject>> fetchPopular() async {
-    // 这里改用 BGM 官方 v0 搜索接口拉取高分排行
     final data = await _request(
       '/v0/search/subjects?limit=20&offset=0',
       isPost: true,

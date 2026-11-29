@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/selector_engine.dart';
-import '../models/rule.dart';
 
 class DebuggerPage extends ConsumerStatefulWidget {
   const DebuggerPage({super.key});
@@ -54,7 +53,8 @@ class _DebuggerPageState extends ConsumerState<DebuggerPage> {
       setState(() {
         _totalMatched = elements.length;
         _matchedResults = elements.take(10).map((e) {
-          final text = e.descendants.whereType<dynamic>().map((n) => n.value).join().trim().replaceAll('\n', ' ');
+          // 🔥 核心修复：直接使用我们在 SelectorEngine 中定义好的 textContent 扩展
+          final text = e.textContent.trim().replaceAll('\n', ' ');
           final href = e.getAttribute('href')?.trim() ?? '无 href 属性';
           final shortText = text.length > 30 ? '${text.substring(0, 30)}...' : text;
           return '文本: $shortText\n链接: $href';
@@ -73,7 +73,7 @@ class _DebuggerPageState extends ConsumerState<DebuggerPage> {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      appBar: AppBar(title: const Text('规则分步调试器 (Animeko 模式)')),
+      appBar: AppBar(title: const Text('规则分步调试器')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(

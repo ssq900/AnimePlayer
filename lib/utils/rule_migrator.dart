@@ -21,38 +21,26 @@ class RuleMigrator {
     if (xpath.trim().isEmpty) return '';
 
     String css = xpath.trim();
-
-    // 1. 移除前缀 //
     if (css.startsWith('//')) css = css.substring(2);
     if (css.startsWith('/')) css = css.substring(1);
 
-    // 2. 替换包含谓词 [contains(@class, 'xxx')]
+    // 仅转换最基础的 contains(@class) 和 @class
     css = css.replaceAllMapped(
-      RegExp(r"\[contains\(@class,\s*['""]([^'""]+)['""]\)\]"),
-      (match) {
-        final classes = match.group(1)!.trim().split(RegExp(r'\s+'));
-        return classes.map((c) => '.$c').join('');
-      },
-    );
-
-    // 3. 替换严格谓词 [@class='xxx']
-    css = css.replaceAllMapped(
-      RegExp(r"\[@class\s*=\s*['""]([^'""]+)['""]\]"),
+      RegExp(r"""\[contains\(@class,\s*['"]([^'"]+)['"]\)\]"""),
       (match) => '.${match.group(1)!.trim().replaceAll(' ', '.')}',
     );
 
-    // 4. 替换 ID 谓词 [@id='xxx']
     css = css.replaceAllMapped(
-      RegExp(r"\[@id\s*=\s*['""]([^'""]+)['""]\]"),
-      (match) => '#${match.group(1)!.trim()}',
+      RegExp(r"""\[@class\s*=\s*['"]([^'"]+)['"]\]"""),
+      (match) => '.${match.group(1)!.trim().replaceAll(' ', '.')}',
     );
 
-    // 5. 替换层级分隔符 / 为空格（CSS 后代选择器）
+    // 如果转换后还包含 [ 或 ]，说明有复杂谓语，直接放弃转换返回空，让引擎走原生 XPath
+    if (css.contains('[') || css.contains(']') || css.contains('contains')) {
+      return '';
+    }
+
     css = css.replaceAll('/', ' ');
-
-    // 6. 清理多余空格
-    css = css.replaceAll(RegExp(r'\s+'), ' ').trim();
-
-    return css;
+    return css.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 }

@@ -10,7 +10,7 @@ import 'package:xml/xpath.dart';
 import '../models/rule.dart';
 import '../utils/json_path_util.dart';
 import 'exceptions.dart';
-import 'media_sniffer.dart'; // 🔥 引入 WebView 嗅探器
+import 'media_sniffer.dart';
 
 // 安全获取 XML 节点的纯文本
 extension XmlNodeExt on xml.XmlNode {
@@ -121,12 +121,13 @@ class SelectorEngine {
 
   // ==================== 2. 网页搜索 ====================
   Future<List<SearchResult>> search(AnimeRule rule, String keyword) async {
-    if (rule.searchSelector.trim().isEmpty && rule.searchSelectorCss.trim().isEmpty) {
-      throw ParseException('规则错误: 搜索结果容器选择器为空');
+    if (rule.searchSelector.trim().isEmpty && rule.searchSelectorCss.trim().isEmpty && rule.searchUrl.trim().isEmpty) {
+      throw ParseException('规则错误: 搜索URL或容器选择器为空');
     }
 
     final encoded = Uri.encodeComponent(keyword);
-    String searchUrl = rule.baseUrl;
+    String searchUrl = rule.searchUrl.isNotEmpty ? rule.searchUrl : rule.baseUrl;
+    
     if (searchUrl.contains('{keyword}')) {
       searchUrl = searchUrl.replaceAll('{keyword}', encoded);
     } else {
@@ -135,24 +136,20 @@ class SelectorEngine {
 
     final rawHtml = await fetchHtml(searchUrl, strategy: rule.fetchStrategy);
 
-    // 🔥 路由 1：JSON 解析
     if (rule.isJsonBased) {
       return _searchWithJson(rawHtml, rule, keyword);
     }
 
-    // 🔥 路由 2：CSS 解析
     if (rule.isCssBased && rule.searchSelectorCss.isNotEmpty) {
       return _searchWithCss(rawHtml, rule, keyword);
-    } 
-    
-    // 🔥 路由 3：XPath 兜底
-    return _searchWithXPath(rawHtml, rule, keyword);
+    } else {
+      return _searchWithXPath(rawHtml, rule, keyword);
+    }
   }
 
   List<SearchResult> _searchWithJson(String rawJson, AnimeRule rule, String keyword) {
     try {
       final data = jsonDecode(rawJson);
-      
       final listData = JsonPathUtil.extractList(data, rule.searchSelectorCss);
       if (listData.isEmpty) throw ParseException('JSON 列表中未找到数据: ${rule.searchSelectorCss}');
 
@@ -198,8 +195,14 @@ class SelectorEngine {
     if (containerNodes.isEmpty) throw ParseException('未找到搜索容器 (XPath: ${rule.searchSelector})');
 
     List<xml.XmlNode> items = [];
-    if (rule.animeLinkSelector.isNotEmpty) {
-      final linkXpath = _normalizeXpath(rule.animeLinkSelector);
+    
+    // 🔥 优先使用 searchResultSelector，如果没有再用 animeLinkSelector
+    String itemSelector = rule.searchResultSelector.isNotEmpty 
+        ? rule.searchResultSelector 
+        : rule.animeLinkSelector;
+        
+    if (itemSelector.isNotEmpty) {
+      final linkXpath = _normalizeXpath(itemSelector);
       for (var node in containerNodes) {
         items.addAll(node.xpath(linkXpath));
       }
@@ -224,10 +227,36 @@ class SelectorEngine {
         link: _absolute(rule.baseUrl, el.attributes['href'] ?? '')
       )).where((e) => e.link.isNotEmpty).toList();
     } else {
-      if (rule.episodeListSelector.trim().isEmpty) throw ParseException('剧集列表选择器为空 (XPath)');
+      // 🔥 优先使用 chapterResultSelector (剧集)，如果没有再用 episodeListSelector
+      String epSelector = rule.chapterResultSelector.isNotEmpty 
+          ? rule.chapterResultSelector 
+          : rule.episodeListSelector;
+          
+      if (epSelector.trim().isEmpty) throw ParseException('剧集列表选择器为空');
       final doc = _parseHtmlToXmlDoc(rawHtml);
-      final nodes = doc.xpath(_normalizeXpath(rule.episodeListSelector));
-      if (nodes.isEmpty) throw ParseException('未找到剧集列表 (XPath)');
+      
+      // 🔥 如果规则指定了 ChapterRoads (线路选择)，先按线路隔离提取，防止跨线路获取
+      if (rule.chapterRoadsSelector.isNotEmpty) {
+        try {
+          final roadNodes = doc.xpath(_normalizeXpath(rule.chapterRoadsSelector));
+          if (roadNodes.isNotEmpty) {
+            List<xml.XmlNode> eps = [];
+            for (var road in roadNodes) {
+              eps.addAll(road.xpath(_normalizeXpath(epSelector)));
+            }
+            if (eps.isNotEmpty) {
+              return eps.whereType<xml.XmlElement>().map((el) => EpisodeItem(
+                title: el.textContent.trim(),
+                link: _absolute(rule.baseUrl, el.getAttribute('href') ?? '')
+              )).where((e) => e.link.isNotEmpty).toList();
+            }
+          }
+        } catch (_) {}
+      }
+
+      // 兜底：直接在全文档找剧集
+      final nodes = doc.xpath(_normalizeXpath(epSelector));
+      if (nodes.isEmpty) throw ParseException('未找到剧集列表');
       return nodes.whereType<xml.XmlElement>().map((el) => EpisodeItem(
         title: el.textContent.trim(),
         link: _absolute(rule.baseUrl, el.getAttribute('href') ?? '')
@@ -237,7 +266,6 @@ class SelectorEngine {
 
   // ==================== 4. 解析播放地址（含终极嗅探兜底） ====================
   Future<String> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
-    // 1. 尝试走常规规则解析
     if (rule.episodeLinkSelector.trim().isNotEmpty || rule.episodeLinkSelectorCss.trim().isNotEmpty) {
       try {
         final rawHtml = await fetchHtml(episodeUrl, strategy: rule.fetchStrategy);
@@ -258,18 +286,15 @@ class SelectorEngine {
           }
         }
 
-        // 如果提取出来的地址直接包含 .m3u8 或 .mp4，大功告成，直接返回
         if (extractedUrl.contains('.m3u8') || extractedUrl.contains('.mp4')) {
           return _absolute(rule.baseUrl, extractedUrl);
         }
-        // 如果提取出来的是个网页地址，更新目标，准备去嗅探它
         episodeUrl = _absolute(rule.baseUrl, extractedUrl);
       } catch (e) {
         debugPrint('[SelectorEngine] 规则解析失败，准备降级嗅探: $e');
       }
     }
 
-    // 2. 🔥 终极兜底：启用 WebView 拦截嗅探
     debugPrint('[SelectorEngine] 启用 WebView 媒体流嗅探: $episodeUrl');
     final sniffer = MediaSniffer();
     return await sniffer.sniffMediaUrl(episodeUrl);
@@ -345,14 +370,29 @@ class SelectorEngine {
 
   List<SearchResult> _filterAndMapXmlResults(List<xml.XmlNode> items, AnimeRule rule, String keyword) {
     return items.whereType<xml.XmlElement>().map((el) {
-      final href = el.getAttribute('href') ?? el.getAttribute('src') ?? '';
-      final title = el.textContent.replaceAll(RegExp(r'\s+'), ' ').trim();
+      String href = el.getAttribute('href') ?? el.getAttribute('src') ?? '';
+      
+      // 如果当前节点没有 href（比如是一个 div 包裹层），尝试往下找 a 标签
       if (el.name.local != 'a' && href.isEmpty) {
         final innerA = el.findAllElements('a').firstOrNull;
         if (innerA != null) {
-          return SearchResult(title: innerA.textContent.trim(), link: _absolute(rule.baseUrl, innerA.getAttribute('href') ?? ''), rule: rule);
+          href = innerA.getAttribute('href') ?? '';
         }
       }
+
+      // 提取标题
+      String title = el.textContent.replaceAll(RegExp(r'\s+'), ' ').trim();
+      
+      // 🔥 如果规则指定了独立的 SearchName 选择器，优先用它重新提取
+      if (rule.searchNameSelector.isNotEmpty) {
+        try {
+          final nameNodes = el.xpath(_normalizeXpath(rule.searchNameSelector));
+          if (nameNodes.isNotEmpty) {
+             title = nameNodes.first.textContent.replaceAll(RegExp(r'\s+'), ' ').trim();
+          }
+        } catch (_) {}
+      }
+
       return SearchResult(title: title, link: _absolute(rule.baseUrl, href), rule: rule);
     }).where((r) {
       if (r.link.isEmpty || r.title.isEmpty) return false;

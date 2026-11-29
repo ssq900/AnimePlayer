@@ -10,10 +10,10 @@ import '../services/selector_engine.dart';
 import '../services/bangumi_service.dart';
 import '../services/exceptions.dart';
 import '../utils/animeko_adapter.dart';
+import '../utils/rule_migrator.dart'; // 🔥 引入转换器
 import 'rule_edit_page.dart';
 import 'debugger_page.dart';
 
-// 🔥 引入刚写的三个设置页
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
 import 'settings_appearance_page.dart';
@@ -78,6 +78,40 @@ class _SettingsPageState extends State<SettingsPage> {
     await prefs.setString('webdav_url', _urlController.text.trim());
     await prefs.setString('webdav_user', _userController.text.trim());
     await prefs.setString('webdav_pass', _passController.text.trim());
+  }
+
+  // ==================== 一键转换 XPath 为 CSS ====================
+  Future<void> _convertXPathToCss() async {
+    if (_rules.isEmpty) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('一键转换规则'),
+        content: const Text('这会将所有源里的 XPath 规则尝试转换为容错率更高的 CSS 规则，转换后可解决大部分 XML 解析崩溃问题。是否继续？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('开始转换')),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    try {
+      final migrated = RuleMigrator.migrateAll(_rules);
+      await _storage.saveRules(migrated);
+      await _loadRules();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('✅ 转换成功！所有 XPath 已尝试转换为 CSS'), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('转换失败: $e'), backgroundColor: Colors.red),
+        );
+      }
+    }
   }
 
   // ==================== 智能剪贴板导入 ====================
@@ -319,6 +353,12 @@ class _SettingsPageState extends State<SettingsPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
+          // 🔥 核心新增：一键转换按钮
+          IconButton(
+            icon: const Icon(Icons.transform),
+            tooltip: '一键转换 XPath 为 CSS',
+            onPressed: _convertXPathToCss,
+          ),
           IconButton(
             icon: _checkingAll
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
@@ -343,7 +383,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () {},
               ),
-              // 这里的规则管理列表比较长，我把它收纳到了一个可展开的卡片中
               ExpansionTile(
                 leading: const Icon(Icons.extension),
                 title: const Text('规则管理'),

@@ -6,8 +6,12 @@ class JsonPathUtil {
     
     // 清理路径符号
     String cleanPath = path.trim();
-    if (cleanPath.startsWith('$.')) cleanPath = cleanPath.substring(2);
-    else if (cleanPath.startsWith('$')) cleanPath = cleanPath.substring(1);
+    // 🔥 修复：使用 r 前缀将字符串变为 raw string，避免 $ 被当作变量插值
+    if (cleanPath.startsWith(r'$.')) {
+      cleanPath = cleanPath.substring(2);
+    } else if (cleanPath.startsWith(r'$')) {
+      cleanPath = cleanPath.substring(1);
+    }
     if (cleanPath.startsWith('.')) cleanPath = cleanPath.substring(1);
     
     // 移除通配符 [*]

@@ -9,7 +9,6 @@ import 'download_page.dart';
 import 'offline_cache_page.dart';
 import 'schedule_page.dart';
 import 'rule_edit_page.dart';
-import '../models/rule.dart';
 
 class PluginCenterPage extends StatefulWidget {
   const PluginCenterPage({super.key});
@@ -65,7 +64,6 @@ class _PluginCenterPageState extends State<PluginCenterPage> {
           'schedule' => const SchedulePage(),
           'downloads' => const DownloadPage(),
           'offline_cache' => const OfflineCachePage(),
-          'rules' => RuleEditPage(rule: AnimeRule.empty()),
           _ => null,
         };
         if (page != null && mounted) {

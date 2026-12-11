@@ -418,7 +418,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     child: Text(
                       state.activeSubtitleText!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
                         fontSize: _subtitleFontSize,
                         fontWeight: FontWeight.bold,

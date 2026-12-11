@@ -35,6 +35,10 @@ class DownloadService extends ChangeNotifier {
   final Set<String> _exportedToGallery = {};
 
   Future<void> addDownload(String url, String fileName) async {
+    final safeFileName = fileName
+        .replaceAll(RegExp(r'[\\/:*?"<>|\\x00-\\x1F]'), '_')
+        .trim();
+    if (safeFileName.isEmpty) throw ArgumentError('文件名不能为空');
     final dir = await getApplicationDocumentsDirectory();
     final downloadDir = Directory('${dir.path}/downloads');
     if (!await downloadDir.exists()) {
@@ -44,14 +48,14 @@ class DownloadService extends ChangeNotifier {
     final task = await _manager.createDownload(
       url: url,
       directory: downloadDir.path,
-      fileName: fileName,
+      fileName: safeFileName,
     );
 
     final info = DownloadTaskInfo(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       url: url,
-      fileName: fileName,
-      savePath: '${downloadDir.path}/$fileName',
+      fileName: safeFileName,
+      savePath: '${downloadDir.path}/$safeFileName',
       task: task,
     );
 

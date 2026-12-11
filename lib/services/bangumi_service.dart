@@ -132,52 +132,268 @@ class BangumiService {
   }
 
   Future<dynamic> _request(String path, {bool isPost = false, Map<String, dynamic>? body}) async {
-    final baseUrl = await _getBaseUrl();
-    final url = Uri.parse('$baseUrl$path');
+    final prefs = await SharedPreferences.getInstance();
+    final custom = prefs.getString('bangumi_api_url')?.trim();
+    final hosts = <String>[
+      if (custom != null && custom.isNotEmpty) custom.replaceAll(RegExp(r'/$'), ''),
+      ..._mirrorHosts,
+    ].toSet();
 
-    try {
-      final resp = isPost
-          ? await http.post(url, headers: {..._headers, 'Content-Type': 'application/json'}, body: jsonEncode(body))
-          : await http.get(url, headers: _headers);
-
-      if (resp.statusCode != 200) throw Exception('HTTP ${resp.statusCode}');
-      return jsonDecode(utf8.decode(resp.bodyBytes));
-    } catch (e) {
-      _fastestHost = null;
-      throw Exception('网络请求失败，请尝试在设置中更换镜像节点。错误信息: $e');
+    Object? lastError;
+    for (final host in hosts) {
+      try {
+        final url = Uri.parse('$host$path');
+        final response = (isPost
+            ? await http.post(
+                url,
+                headers: {..._headers, 'Content-Type': 'application/json'},
+                body: jsonEncode(body),
+              )
+            : await http.get(url, headers: _headers))
+            .timeout(const Duration(seconds: 6));
+        if (response.statusCode != 200) {
+          lastError = 'HTTP ${response.statusCode} from $host';
+          continue;
+        }
+        _fastestHost = host;
+        return jsonDecode(utf8.decode(response.bodyBytes));
+      } catch (error) {
+        lastError = error;
+      }
     }
+    _fastestHost = null;
+    throw Exception('Bangumi 官方及镜像均不可用：$lastError');
+  }
+
+  static const _aniListEndpoint = 'https://graphql.anilist.co';
+  static const _calendarCacheKey = 'catalog_calendar_cache_v2';
+  static const _popularCacheKey = 'catalog_popular_cache_v2';
+
+  Future<Map<String, dynamic>> _aniListQuery(
+    String query,
+    Map<String, dynamic> variables,
+  ) async {
+    final response = await http.post(
+      Uri.parse(_aniListEndpoint),
+      headers: {..._headers, 'Content-Type': 'application/json'},
+      body: jsonEncode({'query': query, 'variables': variables}),
+    ).timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw Exception('AniList HTTP ${response.statusCode}');
+    }
+    final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    if (json['errors'] != null) throw Exception('AniList GraphQL returned errors');
+    return (json['data'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+  }
+
+  BangumiSubject _fromAniListMedia(Map<String, dynamic> media) {
+    final title = media['title'] as Map<String, dynamic>? ?? {};
+    final cover = media['coverImage'] as Map<String, dynamic>? ?? {};
+    final start = media['startDate'] as Map<String, dynamic>? ?? {};
+    final year = start['year'];
+    final month = start['month'];
+    final day = start['day'];
+    final date = [year, month, day].where((v) => v != null).join('-');
+    final score = media['averageScore'];
+    final description = (media['description'] ?? '').toString()
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
+    return BangumiSubject(
+      id: (media['id'] as num?)?.toInt() ?? 0,
+      name: (title['romaji'] ?? title['english'] ?? title['native'] ?? '').toString(),
+      nameCn: (title['native'] ?? title['english'] ?? '').toString(),
+      imageUrl: (cover['large'] ?? '').toString(),
+      score: score is num ? score / 10.0 : 0,
+      summary: description,
+      rank: 0,
+      ratingTotal: (media['popularity'] as num?)?.toInt() ?? 0,
+      airDate: date,
+      eps: (media['episodes'] as num?)?.toInt() ?? 0,
+      staff: '',
+    );
+  }
+
+  Map<String, dynamic> _subjectToCache(BangumiSubject item) => {
+    'id': item.id, 'name': item.name, 'nameCn': item.nameCn,
+    'imageUrl': item.imageUrl, 'score': item.score, 'summary': item.summary,
+    'rank': item.rank, 'ratingTotal': item.ratingTotal, 'airDate': item.airDate,
+    'eps': item.eps, 'staff': item.staff,
+  };
+
+  BangumiSubject _subjectFromCache(Map<String, dynamic> json) => BangumiSubject(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    name: (json['name'] ?? '').toString(),
+    nameCn: (json['nameCn'] ?? '').toString(),
+    imageUrl: (json['imageUrl'] ?? '').toString(),
+    score: (json['score'] as num?)?.toDouble() ?? 0,
+    summary: (json['summary'] ?? '').toString(),
+    rank: (json['rank'] as num?)?.toInt() ?? 0,
+    ratingTotal: (json['ratingTotal'] as num?)?.toInt() ?? 0,
+    airDate: (json['airDate'] ?? '').toString(),
+    eps: (json['eps'] as num?)?.toInt() ?? 0,
+    staff: (json['staff'] ?? '').toString(),
+  );
+
+  Future<void> _saveSubjectsCache(String key, List<BangumiSubject> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, jsonEncode(items.map(_subjectToCache).toList()));
+  }
+
+  Future<List<BangumiSubject>> _readSubjectsCache(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(key);
+    if (raw == null) return [];
+    try {
+      return (jsonDecode(raw) as List)
+          .whereType<Map<String, dynamic>>()
+          .map(_subjectFromCache)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<List<BangumiCalendarDay>> _fetchAniListCalendar() async {
+    final now = DateTime.now();
+    final from = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/ 1000;
+    final to = from + const Duration(days: 7).inSeconds;
+    const query = r'''
+      query ($from: Int!, $to: Int!) {
+        Page(page: 1, perPage: 100) {
+          airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+            airingAt episode
+            media {
+              id title { romaji english native }
+              coverImage { large } averageScore popularity description(asHtml: false)
+              episodes startDate { year month day }
+            }
+          }
+        }
+      }
+    ''';
+    final data = await _aniListQuery(query, {'from': from, 'to': to});
+    final schedules = ((data['Page'] as Map?)?['airingSchedules'] as List?) ?? [];
+    final grouped = List.generate(7, (_) => <BangumiSubject>[]);
+    for (final raw in schedules) {
+      if (raw is! Map<String, dynamic>) continue;
+      final media = raw['media'];
+      if (media is! Map<String, dynamic>) continue;
+      final airingAt = (raw['airingAt'] as num?)?.toInt();
+      if (airingAt == null) continue;
+      final localDate = DateTime.fromMillisecondsSinceEpoch(airingAt * 1000).toLocal();
+      final index = localDate.weekday - 1;
+      if (index < 0 || index > 6) continue;
+      final subject = _fromAniListMedia(media);
+      grouped[index].add(BangumiSubject(
+        id: subject.id, name: subject.name, nameCn: subject.nameCn,
+        imageUrl: subject.imageUrl, score: subject.score, summary: subject.summary,
+        rank: subject.rank, ratingTotal: subject.ratingTotal,
+        airDate: '${localDate.month.toString().padLeft(2, '0')}-${localDate.day.toString().padLeft(2, '0')} · 第${raw['episode'] ?? '?'}话',
+        eps: subject.eps, staff: subject.staff,
+      ));
+    }
+    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+    return List.generate(7, (i) => BangumiCalendarDay(
+      weekdayId: i + 1, weekdayCn: weekdays[i], items: grouped[i],
+    ));
+  }
+
+  Future<List<BangumiSubject>> _fetchAniListPopular() async {
+    final now = DateTime.now();
+    final season = now.month <= 3 ? 'WINTER' : now.month <= 6 ? 'SPRING' : now.month <= 9 ? 'SUMMER' : 'FALL';
+    const query = r'''
+      query ($season: MediaSeason!, $year: Int!) {
+        Page(page: 1, perPage: 30) {
+          media(type: ANIME, season: $season, seasonYear: $year, sort: [POPULARITY_DESC]) {
+            id title { romaji english native }
+            coverImage { large } averageScore popularity description(asHtml: false)
+            episodes startDate { year month day }
+          }
+        }
+      }
+    ''';
+    final data = await _aniListQuery(query, {'season': season, 'year': now.year});
+    final media = ((data['Page'] as Map?)?['media'] as List?) ?? [];
+    return media.whereType<Map<String, dynamic>>().map(_fromAniListMedia).toList();
   }
 
   // ==================== 业务接口 ====================
 
   Future<List<BangumiCalendarDay>> fetchCalendar() async {
-    final data = await _request('/calendar');
-    final List<dynamic> list = data;
-    final List<BangumiCalendarDay> result = [];
-
-    for (final day in list) {
-      final weekday = day['weekday'] as Map<String, dynamic>;
-      final items = (day['items'] as List).map((e) => BangumiSubject.fromJson(e)).toList();
-      result.add(BangumiCalendarDay(
-        weekdayId: weekday['id'] ?? 0,
-        weekdayCn: weekday['cn'] ?? '',
-        items: items,
-      ));
+    try {
+      final data = await _request('/calendar');
+      final List<dynamic> list = data;
+      final result = <BangumiCalendarDay>[];
+      for (final day in list) {
+        final weekday = day['weekday'] as Map<String, dynamic>;
+        final items = (day['items'] as List)
+            .map((e) => BangumiSubject.fromJson(e)).toList();
+        result.add(BangumiCalendarDay(
+          weekdayId: weekday['id'] ?? 0,
+          weekdayCn: weekday['cn'] ?? '',
+          items: items,
+        ));
+      }
+      result.sort((a, b) => a.weekdayId.compareTo(b.weekdayId));
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_calendarCacheKey, jsonEncode(result.map((day) => {
+        'weekdayId': day.weekdayId,
+        'weekdayCn': day.weekdayCn,
+        'items': day.items.map(_subjectToCache).toList(),
+      }).toList()));
+      return result;
+    } catch (bangumiError) {
+      try {
+        final fallback = await _fetchAniListCalendar();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_calendarCacheKey, jsonEncode(fallback.map((day) => {
+          'weekdayId': day.weekdayId,
+          'weekdayCn': day.weekdayCn,
+          'items': day.items.map(_subjectToCache).toList(),
+        }).toList()));
+        return fallback;
+      } catch (_) {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(_calendarCacheKey);
+        if (raw != null) {
+          try {
+            final list = jsonDecode(raw) as List;
+            return list.map((day) => BangumiCalendarDay(
+              weekdayId: day['weekdayId'] as int,
+              weekdayCn: day['weekdayCn'] as String,
+              items: (day['items'] as List).map((e) =>
+                _subjectFromCache(Map<String, dynamic>.from(e))).toList(),
+            )).toList();
+          } catch (_) {}
+        }
+        throw Exception('Bangumi、AniList 和本地缓存均不可用：$bangumiError');
+      }
     }
-    result.sort((a, b) => a.weekdayId.compareTo(b.weekdayId));
-    return result;
   }
 
   Future<List<BangumiSubject>> fetchPopular() async {
-    final data = await _request(
-      '/v0/search/subjects?limit=20&offset=0',
-      isPost: true,
-      body: {
-        "sort": "rank",
-        "filter": {"type": [2]} // 2 = 动画
-      },
-    );
-    return (data['data'] as List).map((e) => BangumiSubject.fromJson(e)).toList();
+    try {
+      final data = await _request(
+        '/v0/search/subjects?limit=20&offset=0',
+        isPost: true,
+        body: {"sort": "rank", "filter": {"type": [2]}},
+      );
+      final items = (data['data'] as List)
+          .map((e) => BangumiSubject.fromJson(e)).toList();
+      await _saveSubjectsCache(_popularCacheKey, items);
+      return items;
+    } catch (bangumiError) {
+      try {
+        final items = await _fetchAniListPopular();
+        await _saveSubjectsCache(_popularCacheKey, items);
+        return items;
+      } catch (_) {
+        final cached = await _readSubjectsCache(_popularCacheKey);
+        if (cached.isNotEmpty) return cached;
+        throw Exception('Bangumi、AniList 和本地缓存均不可用：$bangumiError');
+      }
+    }
   }
 
   // 🔥 新增：按标签和近期时间综合筛选

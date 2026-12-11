@@ -395,7 +395,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         name: dot > 0 ? baseName.substring(0, dot) : baseName,
         filePath: path,
         fileExtension: 'mp4',
-        mimeType: MimeType.mp4,
+        mimeType: MimeType.mp4Video,
         album: 'AnimePlayer',
       );
       if (mounted) {

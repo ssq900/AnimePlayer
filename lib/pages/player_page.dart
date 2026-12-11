@@ -390,18 +390,25 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
     try {
       final path = await task;
-      final dot = baseName.lastIndexOf('.');
-      await FileSaver.instance.saveToGallery(
-        name: dot > 0 ? baseName.substring(0, dot) : baseName,
-        filePath: path,
-        fileExtension: 'mp4',
-        mimeType: MimeType.mp4Video,
-        album: 'AnimePlayer',
-      );
+      var gallerySaved = false;
+      try {
+        await FileSaver.instance.saveToGallery(
+          name: baseName,
+          filePath: path,
+          fileExtension: 'mp4',
+          mimeType: MimeType.mp4Video,
+          album: 'AnimePlayer',
+        );
+        gallerySaved = true;
+      } catch (galleryError) {
+        debugPrint('[PlayerPage] Gallery export failed: $galleryError');
+      }
       if (mounted) {
         if (!dialogClosed && navigator.canPop()) navigator.pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('MP4 已保存到相册 / AnimePlayer')),
+          SnackBar(content: Text(gallerySaved
+              ? 'MP4 已保存到相册 / AnimePlayer'
+              : 'MP4 转换成功，保存在应用下载目录；无法写入系统相册')),
         );
       }
     } catch (e) {

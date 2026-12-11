@@ -76,6 +76,7 @@ class DownloadService extends ChangeNotifier {
 
   Future<void> _exportToGallery(DownloadTaskInfo info) async {
     try {
+      await Future.delayed(const Duration(milliseconds: 500));
       final file = File(info.savePath);
       if (!await file.exists() || await file.length() == 0) return;
       final dot = info.fileName.lastIndexOf('.');

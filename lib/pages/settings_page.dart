@@ -13,6 +13,7 @@ import '../utils/animeko_adapter.dart';
 import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
 import 'rule_auto_wizard_page.dart';
+import 'plugin_center_page.dart';
 import 'debugger_page.dart';
 import 'history_page.dart';
 import 'download_page.dart';
@@ -607,6 +608,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             ));
                             _loadRules();
                           },
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.extension, size: 16),
+                          label: const Text('插件中心'),
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(
+                            builder: (_) => const PluginCenterPage(),
+                          )),
                         ),
                         ActionChip(
                           avatar: const Icon(Icons.paste, size: 16),

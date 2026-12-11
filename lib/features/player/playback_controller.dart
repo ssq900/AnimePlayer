@@ -31,6 +31,7 @@ class PlaybackState {
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
   final bool loopEnabled;
+  final bool backgroundPlaybackEnabled;
   final int subtitleOffsetMs;
 
   const PlaybackState({
@@ -52,6 +53,7 @@ class PlaybackState {
     this.subtitles = const [],
     this.activeSubtitleText,
     this.loopEnabled = false,
+    this.backgroundPlaybackEnabled = false,
     this.subtitleOffsetMs = 0,
   });
 
@@ -78,6 +80,7 @@ class PlaybackState {
     String? activeSubtitleText,
     bool clearActiveSubtitle = false,
     bool? loopEnabled,
+    bool? backgroundPlaybackEnabled,
     int? subtitleOffsetMs,
   }) => PlaybackState(
     player: clearPlayer ? null : (player ?? this.player),
@@ -98,6 +101,7 @@ class PlaybackState {
     subtitles: subtitles ?? this.subtitles,
     activeSubtitleText: clearActiveSubtitle ? null : (activeSubtitleText ?? this.activeSubtitleText),
     loopEnabled: loopEnabled ?? this.loopEnabled,
+    backgroundPlaybackEnabled: backgroundPlaybackEnabled ?? this.backgroundPlaybackEnabled,
     subtitleOffsetMs: subtitleOffsetMs ?? this.subtitleOffsetMs,
   );
 }
@@ -307,6 +311,10 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   void toggleLoop() => state = state.copyWith(loopEnabled: !state.loopEnabled);
+
+  void toggleBackgroundPlayback() => state = state.copyWith(
+    backgroundPlaybackEnabled: !state.backgroundPlaybackEnabled,
+  );
 
   void setSubtitleOffset(int milliseconds) {
     state = state.copyWith(subtitleOffsetMs: milliseconds.clamp(-10000, 10000).toInt());

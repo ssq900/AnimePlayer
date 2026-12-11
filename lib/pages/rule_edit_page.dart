@@ -215,7 +215,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
             _buildTextField(
               _searchListCtrl, 
               _isJsonBased ? 'SearchList (JSONPath)' : 'SearchList (XPath/CSS)', 
-              _isJsonBased ? '$.data.list[*]' : '//div[1]/div/div/section/div//div',
+              _isJsonBased ? r'$.data.list[*]' : '//div[1]/div/div/section/div//div',
               onPick: _isJsonBased ? null : () => _pickSelector(_searchListCtrl), // JSON 模式禁用抓取按钮
             ),
             _buildTextField(

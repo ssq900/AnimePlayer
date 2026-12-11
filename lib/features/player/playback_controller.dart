@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import '../../services/storage_service.dart';
+import '../../services/media_player_adapter.dart'; // 🔥 引入门面
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
 import '../../services/subtitle_service.dart';
@@ -11,6 +11,7 @@ enum GestureMode { brightness, volume, seek }
 
 class PlaybackState {
   final VideoPlayerController? controller;
+  final MediaPlayerAdapter? adapter; // 🔥 保存 Adapter 实例
   final bool isInitialized;
   final Duration position;
   final Duration duration;
@@ -19,13 +20,12 @@ class PlaybackState {
   final GestureMode gestureMode;
   final double brightness;
   final double volume;
-
-  final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
 
   const PlaybackState({
     this.controller,
+    this.adapter,
     this.isInitialized = false,
     this.position = Duration.zero,
     this.duration = Duration.zero,
@@ -34,13 +34,13 @@ class PlaybackState {
     this.gestureMode = GestureMode.seek,
     this.brightness = 1.0,
     this.volume = 1.0,
-    this.useSoftwareDecoder = false,
     this.subtitles = const [],
     this.activeSubtitleText,
   });
 
   PlaybackState copyWith({
     VideoPlayerController? controller,
+    MediaPlayerAdapter? adapter,
     bool? isInitialized,
     Duration? position,
     Duration? duration,
@@ -49,12 +49,12 @@ class PlaybackState {
     GestureMode? gestureMode,
     double? brightness,
     double? volume,
-    bool? useSoftwareDecoder,
     List<SubtitleItem>? subtitles,
     String? activeSubtitleText,
   }) {
     return PlaybackState(
       controller: controller ?? this.controller,
+      adapter: adapter ?? this.adapter,
       isInitialized: isInitialized ?? this.isInitialized,
       position: position ?? this.position,
       duration: duration ?? this.duration,
@@ -63,7 +63,6 @@ class PlaybackState {
       gestureMode: gestureMode ?? this.gestureMode,
       brightness: brightness ?? this.brightness,
       volume: volume ?? this.volume,
-      useSoftwareDecoder: useSoftwareDecoder ?? this.useSoftwareDecoder,
       subtitles: subtitles ?? this.subtitles,
       activeSubtitleText: activeSubtitleText ?? this.activeSubtitleText,
     );
@@ -74,6 +73,7 @@ final playbackControllerProvider = NotifierProvider<PlaybackController, Playback
 
 class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
+  final MediaPlayerAdapter _playerAdapter = VideoPlayerAdapter(); // 🔥 注入实现
   Timer? _saveTimer;
 
   String _currentUrl = '';
@@ -84,7 +84,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   @override
   PlaybackState build() {
     ref.onDispose(() {
-      state.controller?.dispose();
+      _playerAdapter.dispose();
       _saveTimer?.cancel();
     });
     return const PlaybackState();
@@ -102,21 +102,11 @@ class PlaybackController extends Notifier<PlaybackState> {
     _episodeTitle = episodeTitle;
     _ruleId = ruleId;
 
-    state.controller?.dispose();
-
-    final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
-
-    // 🔥 移除不支持的 enableSoftwareDecoding 参数
-    final options = VideoPlayerOptions(
-      mixWithOthers: true,
-    );
-
-    final controller = isLocal
-        ? VideoPlayerController.file(File(url), videoPlayerOptions: options)
-        : VideoPlayerController.networkUrl(Uri.parse(url), videoPlayerOptions: options);
-
-    state = state.copyWith(controller: controller, isInitialized: false, useSoftwareDecoder: useSoftwareDecoder);
-    await controller.initialize();
+    final isLocal = !url.startsWith('http');
+    
+    // 🔥 通过门面初始化，不再直接依赖具体的 VideoPlayerController
+    await _playerAdapter.initialize(url, isLocal);
+    final controller = _playerAdapter.controller;
 
     if (!isLocal) {
       final record = await _storage.getPlaybackRecord(url);
@@ -127,6 +117,8 @@ class PlaybackController extends Notifier<PlaybackState> {
 
     controller.addListener(_onTick);
     state = state.copyWith(
+      controller: controller,
+      adapter: _playerAdapter,
       isInitialized: true,
       duration: controller.value.duration,
     );
@@ -142,7 +134,6 @@ class PlaybackController extends Notifier<PlaybackState> {
   void _onTick() {
     final c = state.controller;
     if (c == null) return;
-
     final pos = c.value.position;
 
     String? activeText;

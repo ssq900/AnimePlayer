@@ -3,6 +3,7 @@ import '../../core/errors/app_failure.dart';
 import '../../models/rule.dart';
 import '../../services/selector_engine.dart';
 import '../../services/exceptions.dart';
+import '../../services/storage_service.dart';
 
 class SearchResultWithFailure {
   final List<SearchResult> results;
@@ -13,22 +14,41 @@ class SearchResultWithFailure {
 
 class SearchRepository {
   final SelectorEngine _engine;
+  final StorageService _storage;
   final _pool = ConcurrentPool(maxConcurrent: 5);
 
-  SearchRepository(this._engine);
+  SearchRepository(this._engine, this._storage);
 
   Future<List<SearchResultWithFailure>> searchAll(String keyword, List<AnimeRule> rules) async {
-    final futures = rules.map((rule) {
+    final results = <SearchResultWithFailure>[];
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    // 🔥 核心改进：前置过滤坏源（连续失败 >= 3 次的源直接跳过）
+    final activeRules = rules.where((rule) {
+      if (rule.failCount >= 3 && (now - rule.lastSuccessTime) > 24 * 60 * 60 * 1000) {
+        return false; // 如果最近 24 小时都没成功过且连败3次，跳过
+      }
+      return true;
+    }).toList();
+
+    final futures = activeRules.map((rule) {
       return _pool.run(() async {
         try {
           final list = await _engine.search(rule, keyword).timeout(const Duration(seconds: 15));
+          
+          // 🔥 成功后更新健康度（清零失败次数，记录成功时间）
+          _updateRuleHealth(rule, success: true);
+          
           return SearchResultWithFailure(list);
         } on TimeoutException {
+          _updateRuleHealth(rule, success: false, errorMsg: '搜索超时');
           return SearchResultWithFailure([], NetworkFailure('搜索超时'));
         } on AppException catch (e) {
+          _updateRuleHealth(rule, success: false, errorMsg: e.message);
           return SearchResultWithFailure([], SourceUnavailableFailure(e.message));
         } catch (e) {
           final msg = e.toString();
+          _updateRuleHealth(rule, success: false, errorMsg: msg);
           if (msg.contains('验证') || msg.contains('403')) {
             return SearchResultWithFailure([], ChallengeFailure());
           } else if (msg.contains('解析') || msg.contains('XPath') || msg.contains('CSS')) {
@@ -39,10 +59,33 @@ class SearchRepository {
       });
     }).toList();
 
-    return Future.wait(futures);
+    // 并发执行后，收集结果
+    final finished = await Future.wait(futures);
+    results.addAll(finished);
+    return results;
+  }
+
+  // 异步更新本地规则的健康度状态
+  void _updateRuleHealth(AnimeRule rule, {required bool success, String? errorMsg}) {
+    if (success) {
+      final newRule = rule.copyWith(
+        successCount: rule.successCount + 1,
+        lastSuccessTime: DateTime.now().millisecondsSinceEpoch,
+        failCount: 0, // 成功后清零连败
+        lastFailureReason: '',
+      );
+      _storage.upsertRule(newRule);
+    } else {
+      final newRule = rule.copyWith(
+        failCount: rule.failCount + 1,
+        lastFailureReason: errorMsg ?? '未知错误',
+      );
+      _storage.upsertRule(newRule);
+    }
   }
 }
 
+// ConcurrentPool 保持不变
 class ConcurrentPool {
   final int maxConcurrent;
   int _running = 0;

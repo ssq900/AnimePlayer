@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -29,13 +28,12 @@ class DandanplayService {
   }
 
   Map<String, String> _signedHeaders(String appId, String secret, String path) {
-    final timestamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
-    final payload = '$appId$timestamp$path$secret';
-    final signature = base64Encode(sha256.convert(utf8.encode(payload)).bytes);
+    // Official API v2 accepts X-AppId + X-AppSecret client credentials.
+    // Credentials are sent only to api.dandanplay.net over HTTPS; redirects
+    // to the comment CDN are followed without forwarding these headers.
     return {
       'X-AppId': appId,
-      'X-Timestamp': timestamp,
-      'X-Signature': signature,
+      'X-AppSecret': secret,
       'Accept': 'application/json',
       'User-Agent': 'AnimePlayer/1.0',
     };

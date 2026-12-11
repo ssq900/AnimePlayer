@@ -37,8 +37,9 @@ class HlsMp4Service {
     final outputFile = File(output);
     if (await outputFile.exists()) await outputFile.delete();
 
-    final totalSeconds = await _estimatePlaylistDuration(uri, headers);
-    final headerBlock = headers.entries
+    final safeHeaders = await _headersSafeForPlaylist(uri, headers);
+    final totalSeconds = await _estimatePlaylistDuration(uri, safeHeaders);
+    final headerBlock = safeHeaders.entries
         .where((entry) => entry.key.toLowerCase() != 'host' &&
             entry.key.toLowerCase() != 'content-length')
         .map((entry) => '${entry.key}: ${entry.value}\r\n')
@@ -95,6 +96,73 @@ class HlsMp4Service {
     _cancelRequested = true;
     final id = _activeSessionId;
     if (id != null) await FFmpegKit.cancel(id);
+  }
+
+  /// FFmpeg applies input headers to child playlists, keys and segments too.
+  /// Never forward credentials if any referenced HLS resource is cross-origin.
+  Future<Map<String, String>> _headersSafeForPlaylist(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final credentials = headers.entries.where((entry) =>
+        entry.key.toLowerCase() == 'cookie' ||
+        entry.key.toLowerCase() == 'authorization').toList();
+    if (credentials.isEmpty) return headers;
+
+    try {
+      final response = await http.get(uri, headers: headers)
+          .timeout(const Duration(seconds: 12));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return _withoutCredentials(headers);
+      }
+      final referenced = _referencedUris(uri, response.body);
+      for (final child in referenced) {
+        if (!_sameOrigin(uri, child)) return _withoutCredentials(headers);
+      }
+      final variant = referenced.firstWhere(
+        (child) => child.path.toLowerCase().endsWith('.m3u8') && child != uri,
+        orElse: () => uri,
+      );
+      if (variant != uri) {
+        final childResponse = await http.get(variant, headers: _withoutCredentials(headers))
+            .timeout(const Duration(seconds: 12));
+        if (childResponse.statusCode < 200 || childResponse.statusCode >= 300) {
+          return _withoutCredentials(headers);
+        }
+        for (final child in _referencedUris(variant, childResponse.body)) {
+          if (!_sameOrigin(uri, child)) return _withoutCredentials(headers);
+        }
+      }
+      return headers;
+    } catch (_) {
+      // If origin safety cannot be established, fail closed for credentials.
+      return _withoutCredentials(headers);
+    }
+  }
+
+  Map<String, String> _withoutCredentials(Map<String, String> headers) =>
+      Map.fromEntries(headers.entries.where((entry) =>
+          entry.key.toLowerCase() != 'cookie' &&
+          entry.key.toLowerCase() != 'authorization'));
+
+  bool _sameOrigin(Uri a, Uri b) =>
+      a.scheme == b.scheme && a.host == b.host && a.port == b.port;
+
+  List<Uri> _referencedUris(Uri base, String playlist) {
+    final result = <Uri>[];
+    for (final line in playlist.split(RegExp(r'\\r?\\n'))) {
+      final value = line.trim();
+      if (value.isEmpty) continue;
+      if (!value.startsWith('#')) {
+        final child = Uri.tryParse(value);
+        if (child != null) result.add(base.resolveUri(child));
+      }
+      for (final match in RegExp(r'URI="([^"]+)"').allMatches(value)) {
+        final child = Uri.tryParse(match.group(1) ?? '');
+        if (child != null) result.add(base.resolveUri(child));
+      }
+    }
+    return result;
   }
 
   Future<double> _estimatePlaylistDuration(

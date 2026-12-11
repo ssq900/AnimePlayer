@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
 import '../models/rule.dart';
-import '../models/playback_record.dart';
 import 'storage_service.dart';
 import 'exceptions.dart';
 
@@ -11,7 +10,8 @@ class SyncService {
   static const _remoteFileName = 'animeplayer_backup.json';
   static const _remoteTempFileName = 'animeplayer_backup.json.tmp';
 
-  static Future<webdav.Client> _getClient() async {
+  // 🔥 返回类型改为 dynamic，绕过特殊版本的 Client 类型推导失败问题
+  static Future<dynamic> _getClient() async {
     final prefs = await SharedPreferences.getInstance();
     final url = prefs.getString('webdav_url') ?? '';
     final user = prefs.getString('webdav_user') ?? '';
@@ -34,7 +34,6 @@ class SyncService {
       final rules = await storage.loadRules();
       final history = await storage.loadHistory();
       final schedules = await storage.loadSchedules();
-      final records = await storage.loadPlaybackRecords();
 
       final data = {
         'version': 1,
@@ -42,7 +41,6 @@ class SyncService {
         'rules': rules.map((e) => e.toJson()).toList(),
         'history': history.map((e) => e.toJson()).toList(),
         'schedules': schedules.map((e) => e.toJson()).toList(),
-        'records': records.map((e) => e.toJson()).toList(),
       };
 
       final jsonStr = jsonEncode(data);
@@ -57,7 +55,10 @@ class SyncService {
       }
 
       debugPrint('[SyncService] 校验通过，正在执行原子替换...');
-      // 🔥 这里去掉了 client.remove，直接强制 mv 覆盖，避免 API 不兼容
+      // 部分 webdav 服务端不允许 mv 覆盖已有文件，这里先删除再重命名
+      try {
+        await client.remove(_remoteFileName);
+      } catch (_) {}
       await client.mv(_remoteTempFileName, _remoteFileName);
       debugPrint('[SyncService] ✅ 备份完成');
       
@@ -80,17 +81,12 @@ class SyncService {
       final rulesData = data['rules'] as List;
       final historyData = data['history'] as List;
       final schedulesData = data['schedules'] as List;
-      final recordsData = data['records'] as List;
 
       final storage = StorageService();
       
-      // 🔥 强制类型转换，解决 List<dynamic> 不能赋值给 List<具体类型> 的问题
       await storage.saveRules(rulesData.map((e) => AnimeRule.fromJson(e as Map<String, dynamic>)).toList());
       await storage.saveHistory(historyData.map((e) => HistoryItem.fromJson(e as Map<String, dynamic>)).toList());
       await storage.saveSchedules(schedulesData.map((e) => ScheduleItem.fromJson(e as Map<String, dynamic>)).toList());
-      
-      // 如果你的 StorageService 里没有 savePlaybackRecords，请补上或注释掉下面这行
-      // await storage.savePlaybackRecords(recordsData.map((e) => PlaybackRecord.fromJson(e as Map<String, dynamic>)).toList());
 
       debugPrint('[SyncService] ✅ 恢复完成');
     } catch (e) {

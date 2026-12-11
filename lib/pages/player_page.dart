@@ -11,6 +11,7 @@ import '../services/download_service.dart'; // 🔥 引入下载服务
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
+  final Map<String, String>? httpHeaders;
   final String? episodeUrl;
   final String? title;
   final String? animeTitle;
@@ -21,6 +22,7 @@ class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({
     super.key,
     this.videoUrl,
+    this.httpHeaders,
     this.episodeUrl,
     this.title,
     this.animeTitle,
@@ -68,6 +70,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
           episodeTitle: widget.episodeTitle ?? '未知剧集',
           ruleId: widget.rule?.id ?? '',
+          httpHeaders: widget.httpHeaders,
         );
       }
     });

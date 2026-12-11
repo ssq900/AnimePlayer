@@ -19,6 +19,7 @@ class HlsMp4Service {
     required String fileName,
     Map<String, String> headers = const {},
     HlsProgressCallback? onProgress,
+    String? outputDirectory,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasScheme || !(uri.scheme == 'http' || uri.scheme == 'https')) {
@@ -30,7 +31,7 @@ class HlsMp4Service {
 
     _cancelRequested = false;
     final directory = await getApplicationDocumentsDirectory();
-    final downloadDirectory = Directory('${directory.path}/downloads');
+    final downloadDirectory = Directory(outputDirectory ?? '${directory.path}/downloads');
     await downloadDirectory.create(recursive: true);
     final safeName = _safeFileName(fileName);
     final output = '${downloadDirectory.path}/$safeName';

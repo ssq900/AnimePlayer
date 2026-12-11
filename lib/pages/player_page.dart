@@ -64,6 +64,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   double _gestureStartX = 0;
   double _gestureStartY = 0;
   Duration _gestureStartPosition = Duration.zero;
+  double _doubleTapX = 0;
 
   @override
   void initState() {
@@ -558,9 +559,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: _toggleControls,
+        onDoubleTapDown: (details) {
+          _doubleTapX = details.globalPosition.dx;
+        },
         onDoubleTap: () {
-          ref.read(playbackControllerProvider.notifier).togglePlayPause();
-          _startHideControlsTimer();
+          final width = MediaQuery.of(context).size.width;
+          if (_doubleTapX < width * 0.32) {
+            _seekBy(const Duration(seconds: -10));
+          } else if (_doubleTapX > width * 0.68) {
+            _seekBy(const Duration(seconds: 10));
+          } else {
+            ref.read(playbackControllerProvider.notifier).togglePlayPause();
+            _startHideControlsTimer();
+          }
         },
         onPanStart: _onGestureStart,
         onPanUpdate: _onGestureUpdate,

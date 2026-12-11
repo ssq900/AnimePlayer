@@ -103,11 +103,7 @@ class HlsMp4Service {
     await screenshotDirectory.create(recursive: true);
     final output = '${screenshotDirectory.path}/frame_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-    var safeHeaders = headers;
-    final uri = Uri.tryParse(mediaUrl);
-    if (uri != null && uri.path.toLowerCase().endsWith('.m3u8')) {
-      safeHeaders = await _headersSafeForPlaylist(uri, headers);
-    }
+    final safeHeaders = await safeHeadersForPlayback(mediaUrl, headers);
     final headerBlock = safeHeaders.entries
         .where((entry) => entry.key.toLowerCase() != 'host' &&
             entry.key.toLowerCase() != 'content-length')
@@ -279,9 +275,11 @@ class HlsMp4Service {
     Map<String, String> headers,
   ) async {
     try {
-      final response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 12));
-      if (response.statusCode < 200 || response.statusCode >= 300) return 0;
-      var body = response.body;
+      final result = await _requestFollowingSafeRedirects(uri, headers);
+      if (result.$2.statusCode < 200 || result.$2.statusCode >= 300) return 0;
+      var body = result.$2.body;
+      final effectiveUri = result.$1;
+      final effectiveHeaders = result.$3;
       if (body.contains('#EXT-X-STREAM-INF')) {
         final lines = body.split(RegExp(r'\r?\n'));
         var bestBandwidth = -1;
@@ -296,13 +294,15 @@ class HlsMp4Service {
           );
           if (next.isNotEmpty && bandwidth > bestBandwidth) {
             bestBandwidth = bandwidth;
-            bestUri = uri.resolve(next.trim());
+            bestUri = effectiveUri.resolve(next.trim());
           }
         }
         if (bestUri == null) return 0;
-        final variant = await http.get(bestUri, headers: headers).timeout(const Duration(seconds: 12));
-        if (variant.statusCode < 200 || variant.statusCode >= 300) return 0;
-        body = variant.body;
+        final variant = await _requestFollowingSafeRedirects(bestUri, effectiveHeaders);
+        if (!_sameOrigin(effectiveUri, variant.$1) ||
+            variant.$2.statusCode < 200 ||
+            variant.$2.statusCode >= 300) return 0;
+        body = variant.$2.body;
       }
       var total = 0.0;
       for (final match in RegExp(r'#EXTINF:([0-9.]+)').allMatches(body)) {

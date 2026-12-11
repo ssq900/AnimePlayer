@@ -827,7 +827,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     Row(
                       children: [
                         Text(
-                          '\${_formatDuration(state.position)} / \${_formatDuration(state.duration)}',
+                          '${_formatDuration(state.position)} / ${_formatDuration(state.duration)}',
                           style: const TextStyle(color: Colors.white, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
                         ),
                         const Spacer(),
@@ -851,14 +851,14 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             _startHideControlsTimer();
                           },
                           itemBuilder: (_) => const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-                              .map((v) => PopupMenuItem(value: v, child: Text('\${v}x')))
+                              .map((v) => PopupMenuItem(value: v, child: Text('${v}x')))
                               .toList(),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               const Icon(Icons.speed_rounded, color: Colors.white70, size: 17),
                               const SizedBox(width: 4),
-                              Text('\${state.playbackSpeed}x', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                              Text('${state.playbackSpeed}x', style: const TextStyle(color: Colors.white, fontSize: 12)),
                             ],
                           ),
                         ),

@@ -40,10 +40,23 @@ class PluginManifest {
   };
 
   factory PluginManifest.fromJson(Map<String, dynamic> json) {
-    if (json['schemaVersion'] != 1) throw const FormatException('不支持的插件清单版本');
+    if (json['schemaVersion'] != 1) {
+      throw const FormatException('不支持的插件清单版本');
+    }
     final id = (json['id'] ?? '').toString().trim();
     final name = (json['name'] ?? '').toString().trim();
-    if (!RegExp(r'^[a-z0-9][a-z0-9._-]{2,63}
+    if (id.length < 3 || id.length > 64 ||
+        !RegExp(r'^[a-z0-9][a-z0-9._-]*$').hasMatch(id)) {
+      throw const FormatException('插件 id 需为 3-64 位小写字母、数字、点、下划线或连字符');
+    }
+    if (name.isEmpty || name.length > 60) {
+      throw const FormatException('插件名称不能为空且不能超过 60 个字符');
+    }
+    final version = (json['version'] ?? '1.0').toString();
+    final description = (json['description'] ?? '').toString();
+    if (version.length > 24 || description.length > 300) {
+      throw const FormatException('插件版本或描述过长');
+    }
     final rawActions = json['actions'];
     if (rawActions is! List || rawActions.isEmpty || rawActions.length > 12) {
       throw const FormatException('actions 必须是 1 到 12 个操作的数组');
@@ -51,16 +64,24 @@ class PluginManifest {
     const allowed = {'open_url', 'open_builtin'};
     final actions = <PluginAction>[];
     for (final raw in rawActions) {
-      if (raw is! Map<String, dynamic>) throw const FormatException('操作格式无效');
+      if (raw is! Map<String, dynamic>) {
+        throw const FormatException('操作格式无效');
+      }
       final action = PluginAction.fromJson(raw);
-      if (!allowed.contains(action.type)) throw FormatException('不允许的操作类型：${action.type}');
-      if (action.label.trim().isEmpty || action.label.length > 40) {
-        throw const FormatException('操作名称不能为空且不能超过 40 个字符');
+      if (!allowed.contains(action.type)) {
+        throw FormatException('不允许的操作类型：' + action.type);
+      }
+      if (action.label.trim().isEmpty || action.label.length > 40 ||
+          action.value.length > 2048) {
+        throw const FormatException('操作名称或参数长度无效');
       }
       if (action.type == 'open_url') {
         final uri = Uri.tryParse(action.value);
-        if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || !uri.hasAuthority) {
-          throw const FormatException('open_url 仅允许完整 HTTP/HTTPS 地址');
+        if (uri == null ||
+            (uri.scheme != 'https' && uri.scheme != 'http') ||
+            !uri.hasAuthority ||
+            uri.userInfo.isNotEmpty) {
+          throw const FormatException('open_url 仅允许不含用户凭据的完整 HTTP/HTTPS 地址');
         }
       }
       if (action.type == 'open_builtin' &&
@@ -70,9 +91,12 @@ class PluginManifest {
       actions.add(action);
     }
     return PluginManifest(
-      id: id, name: name, version: (json['version'] ?? '1.0').toString(),
-      description: (json['description'] ?? '').toString(),
-      enabled: json['enabled'] != false, actions: actions,
+      id: id,
+      name: name,
+      version: version,
+      description: description,
+      enabled: json['enabled'] != false,
+      actions: actions,
     );
   }
 

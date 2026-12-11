@@ -11,7 +11,7 @@ class DownloadTaskInfo {
   final String savePath;
   double progress;
   String speed;
-  DownloadTaskStatus status;
+  DownloadStatus status; // 🔥 修改为 DownloadStatus
   final DownloadTask task;
 
   DownloadTaskInfo({
@@ -22,7 +22,7 @@ class DownloadTaskInfo {
     required this.task,
     this.progress = 0.0,
     this.speed = '0 KB/s',
-    this.status = DownloadTaskStatus.enqueued,
+    this.status = DownloadStatus.enqueued, // 🔥 修改为 DownloadStatus
   });
 }
 
@@ -34,9 +34,7 @@ class DownloadService extends ChangeNotifier {
     _downloader.init();
   }
 
-  /// 添加下载任务
   Future<void> addDownload(String url, String fileName) async {
-    // 1. 获取下载目录
     final dir = await getApplicationDocumentsDirectory();
     final downloadDir = Directory('${dir.path}/downloads');
     if (!await downloadDir.exists()) {
@@ -45,11 +43,10 @@ class DownloadService extends ChangeNotifier {
     
     final savePath = '${downloadDir.path}/$fileName';
 
-    // 2. 创建下载任务
     final task = _downloader.download(
       url: url,
       savePath: savePath,
-      numThreads: 8, // 🔥 IDM 风格，8 线程并发下载
+      numThreads: 8,
       timeout: 30,
       maxRetry: 3,
     );
@@ -65,7 +62,6 @@ class DownloadService extends ChangeNotifier {
     tasks.add(info);
     notifyListeners();
 
-    // 3. 监听进度
     task.progressStream.listen((progress) {
       info.progress = progress;
       info.speed = _formatSpeed(task.speed);
@@ -73,17 +69,14 @@ class DownloadService extends ChangeNotifier {
       notifyListeners();
     });
 
-    // 4. 监听状态
     task.statusStream.listen((status) {
       info.status = status;
       notifyListeners();
     });
 
-    // 5. 启动
     task.start();
   }
 
-  /// 暂停/恢复
   void pauseTask(DownloadTaskInfo info) {
     info.task.pause();
   }
@@ -92,7 +85,6 @@ class DownloadService extends ChangeNotifier {
     info.task.resume();
   }
 
-  /// 取消并删除
   void cancelTask(DownloadTaskInfo info) async {
     await info.task.cancel();
     tasks.remove(info);
@@ -112,5 +104,4 @@ class DownloadService extends ChangeNotifier {
   }
 }
 
-// 全局 Provider
 final downloadServiceProvider = ChangeNotifierProvider((ref) => DownloadService());

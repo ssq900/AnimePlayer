@@ -20,7 +20,6 @@ class PlaybackState {
   final double brightness;
   final double volume;
   
-  // 🔥 新增：解码与字幕状态
   final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
@@ -105,10 +104,11 @@ class PlaybackController extends Notifier<PlaybackState> {
 
     state.controller?.dispose();
     
-    // 🔥 根据路径判断是本地文件还是网络流
     final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
+    
+    // 🔥 核心修复：移除官方 video_player 不支持的 enableSoftwareDecoding 参数
     final options = VideoPlayerOptions(
-      enableSoftwareDecoding: useSoftwareDecoder, // 🔥 核心：传入解码选项
+      mixWithOthers: true,
     );
 
     final controller = isLocal
@@ -118,7 +118,6 @@ class PlaybackController extends Notifier<PlaybackState> {
     state = state.copyWith(controller: controller, isInitialized: false, useSoftwareDecoder: useSoftwareDecoder);
     await controller.initialize();
 
-    // 断点续播仅对网络流有效
     if (!isLocal) {
       final record = await _storage.getPlaybackRecord(url);
       if (record != null && record.progress > 0) {
@@ -135,7 +134,6 @@ class PlaybackController extends Notifier<PlaybackState> {
     state = state.copyWith(isPlaying: true);
   }
 
-  // 🔥 新增：加载本地字幕
   Future<void> loadSubtitle(String filePath) async {
     final subtitles = await SubtitleService.loadFromFile(filePath);
     state = state.copyWith(subtitles: subtitles);
@@ -147,7 +145,6 @@ class PlaybackController extends Notifier<PlaybackState> {
     
     final pos = c.value.position;
     
-    // 🔥 查找当前时间对应的字幕
     String? activeText;
     for (final sub in state.subtitles) {
       if (pos >= sub.start && pos <= sub.end) {

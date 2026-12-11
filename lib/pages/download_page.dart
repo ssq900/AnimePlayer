@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:nice_downloader/nice_downloader.dart';
+import 'package:nice_downloader/nice_downloader.dart'; // 🔥 引入正确的包
 import '../services/download_service.dart';
 
 class DownloadPage extends ConsumerWidget {
@@ -43,9 +43,10 @@ class DownloadPage extends ConsumerWidget {
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (task.status == DownloadTaskStatus.downloading)
+                        // 🔥 修改为 DownloadStatus
+                        if (task.status == DownloadStatus.downloading)
                           IconButton(icon: const Icon(Icons.pause), onPressed: () => service.pauseTask(task)),
-                        if (task.status == DownloadTaskStatus.paused)
+                        if (task.status == DownloadStatus.paused)
                           IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => service.resumeTask(task)),
                         IconButton(icon: const Icon(Icons.close), onPressed: () => service.cancelTask(task)),
                       ],

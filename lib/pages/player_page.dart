@@ -2,12 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
-import 'package:screen_brightness/screen_brightness.dart';
-import 'package:volume_controller/volume_controller.dart';
+import 'package:file_picker/file_picker.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../services/danmaku_provider.dart';
+import '../services/download_service.dart'; // 🔥 引入下载服务
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -16,8 +16,7 @@ class PlayerPage extends ConsumerStatefulWidget {
   final String? animeTitle;
   final String? episodeTitle;
   final AnimeRule? rule;
-  // 预留：如果传了选集列表，可以在这里展示
-  final List<EpisodeItem>? episodes; 
+  final List<EpisodeItem>? episodes;
 
   const PlayerPage({
     super.key,
@@ -38,15 +37,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   List<DanmakuItem> _currentDanmakus = [];
   bool _isLoadingDanmaku = true;
 
-  // UI 控制状态
   bool _showControls = true;
   Timer? _hideControlsTimer;
 
-  // 手势状态
   double _brightness = 1.0;
   double _volume = 0.5;
   double _seekPosition = 0.0;
-  String _activeGesture = ''; // 'brightness', 'volume', 'seek'
+  String _activeGesture = '';
   bool _isGestureActive = false;
   double _gestureStartX = 0;
   double _gestureStartY = 0;
@@ -57,14 +54,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     super.initState();
     _initPlayer();
     _loadDanmaku();
-    _initSystemUI();
-  }
-
-  void _initSystemUI() async {
-    _brightness = await ScreenBrightness().current;
-    VolumeController.instance.getVolume().then((v) {
-      if (mounted) setState(() => _volume = v);
-    });
     _startHideControlsTimer();
   }
 
@@ -76,8 +65,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       if (url.isNotEmpty) {
         ref.read(playbackControllerProvider.notifier).initialize(
           url,
-          animeTitle: widget.animeTitle ?? widget.title ?? '',
-          episodeTitle: widget.episodeTitle ?? '',
+          animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
+          episodeTitle: widget.episodeTitle ?? '未知剧集',
           ruleId: widget.rule?.id ?? '',
         );
       }
@@ -90,7 +79,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       setState(() {
         _currentDanmakus = List.generate(200, (index) => DanmakuItem(
           time: index * 0.5,
-          text: '测试弹幕 $index 号',
+          text: '测试弹幕 $index 号，Canvas 渲染不卡顿',
           color: index % 3 == 0 ? 0xFF0000 : 0xFFFFFF,
           type: index % 10 == 0 ? 1 : 0,
         ));
@@ -111,42 +100,85 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (_showControls) _startHideControlsTimer();
   }
 
-  // ================= 手势处理 =================
+  Future<void> _pickLocalVideo() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.video);
+    if (result != null && result.files.single.path != null) {
+      ref.read(playbackControllerProvider.notifier).initialize(
+        result.files.single.path!,
+        animeTitle: '本地视频',
+        episodeTitle: result.files.single.name,
+      );
+    }
+  }
+
+  Future<void> _pickLocalSubtitle() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['srt', 'vtt']);
+    if (result != null && result.files.single.path != null) {
+      await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
+    }
+  }
+
+  void _toggleDecoder() {
+    final state = ref.read(playbackControllerProvider);
+    if (state.controller == null) return;
+    
+    final currentPos = state.position;
+    
+    ref.read(playbackControllerProvider.notifier).initialize(
+      state.controller!.dataSource,
+      animeTitle: widget.animeTitle ?? '未知',
+      episodeTitle: widget.episodeTitle ?? '未知',
+      ruleId: widget.rule?.id ?? '',
+      useSoftwareDecoder: !state.useSoftwareDecoder,
+    ).then((_) {
+      ref.read(playbackControllerProvider).controller?.seekTo(currentPos);
+    });
+  }
+
   void _onGestureStart(DragStartDetails details) {
+    final state = ref.read(playbackControllerProvider);
+    if (!state.isInitialized) return;
+    
     final width = MediaQuery.of(context).size.width;
     _gestureStartX = details.globalPosition.dx;
     _gestureStartY = details.globalPosition.dy;
-    _gestureStartPosition = ref.read(playbackControllerProvider).position;
+    _gestureStartPosition = state.position;
 
     if (_gestureStartX < width / 3) {
       _activeGesture = 'brightness';
+      _brightness = state.brightness;
     } else if (_gestureStartX > width * 2 / 3) {
       _activeGesture = 'volume';
+      _volume = state.volume;
     } else {
       _activeGesture = 'seek';
+      _seekPosition = state.position.inMilliseconds / (state.duration.inMilliseconds == 0 ? 1 : state.duration.inMilliseconds);
     }
     setState(() => _isGestureActive = true);
   }
 
   void _onGestureUpdate(DragUpdateDetails details) {
     if (!_isGestureActive) return;
+    final state = ref.read(playbackControllerProvider);
+    final notifier = ref.read(playbackControllerProvider.notifier);
+
     final dy = details.globalPosition.dy - _gestureStartY;
     final dx = details.globalPosition.dx - _gestureStartX;
 
     if (_activeGesture == 'brightness') {
       _brightness -= dy / 200;
       _brightness = _brightness.clamp(0.0, 1.0);
-      ScreenBrightness().setScreenBrightness(_brightness);
+      notifier.setBrightness(_brightness);
       setState(() {});
     } else if (_activeGesture == 'volume') {
       _volume -= dy / 200;
       _volume = _volume.clamp(0.0, 1.0);
-      VolumeController.instance.setVolume(_volume);
+      notifier.setVolume(_volume);
       setState(() {});
     } else if (_activeGesture == 'seek') {
-      final controller = ref.read(playbackControllerProvider).controller;
-      if (controller == null) return;
-      final duration = controller.value.duration;
+      final duration = state.duration;
+      if (duration.inMilliseconds == 0) return;
       final deltaMs = (dx / MediaQuery.of(context).size.width) * duration.inMilliseconds * 1.5;
       final newPos = _gestureStartPosition + Duration(milliseconds: deltaMs.toInt());
       _seekPosition = (newPos.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0);
@@ -155,13 +187,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   void _onGestureEnd(DragEndDetails details) {
-    if (_activeGesture == 'seek') {
-      final controller = ref.read(playbackControllerProvider).controller;
-      if (controller != null) {
-        final duration = controller.value.duration;
-        final targetMs = (duration.inMilliseconds * _seekPosition).toInt();
-        controller.seekTo(Duration(milliseconds: targetMs));
-      }
+    final state = ref.read(playbackControllerProvider);
+    if (_activeGesture == 'seek' && state.controller != null) {
+      final duration = state.duration;
+      final targetMs = (duration.inMilliseconds * _seekPosition).toInt();
+      state.controller!.seekTo(Duration(milliseconds: targetMs));
     }
     setState(() => _isGestureActive = false);
     _startHideControlsTimer();
@@ -170,14 +200,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   @override
   void dispose() {
     _hideControlsTimer?.cancel();
-    ScreenBrightness().resetScreenBrightness();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(playbackControllerProvider);
-
+    
     if (!state.isInitialized || state.controller == null) {
       return const Scaffold(
         backgroundColor: Colors.black,
@@ -186,13 +215,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
 
     final controller = state.controller!;
-    final aspect = controller.value.aspectRatio > 0 ? controller.value.aspectRatio : 16 / 9;
+    final isLocal = !controller.dataSource.startsWith('http');
 
     return Scaffold(
       backgroundColor: Colors.black,
-      // 🔥 侧边栏：选集
       endDrawer: _buildEpisodeDrawer(),
       body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: _toggleControls,
         onDoubleTap: () {
           if (controller.value.isPlaying) {
@@ -200,79 +229,120 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           } else {
             controller.play();
           }
+          _startHideControlsTimer();
         },
         onPanStart: _onGestureStart,
         onPanUpdate: _onGestureUpdate,
         onPanEnd: _onGestureEnd,
         child: Stack(
           children: [
-            // 1. 视频层
             Center(
               child: AspectRatio(
-                aspectRatio: aspect,
+                aspectRatio: controller.value.aspectRatio,
                 child: VideoPlayer(controller),
               ),
             ),
-            // 2. 弹幕层
             Positioned.fill(
-              child: _isLoadingDanmaku
-                  ? const SizedBox()
-                  : DanmakuOverlay(
-                      danmakus: _currentDanmakus,
-                      currentPosition: state.position.inMilliseconds / 1000.0,
-                      isPlaying: state.isPlaying,
-                      playbackSpeed: state.playbackSpeed,
-                    ),
+              child: IgnorePointer(
+                child: _isLoadingDanmaku
+                    ? const SizedBox()
+                    : DanmakuOverlay(
+                        danmakus: _currentDanmakus,
+                        currentPosition: state.position.inMilliseconds / 1000.0,
+                        isPlaying: state.isPlaying,
+                        playbackSpeed: state.playbackSpeed,
+                      ),
+              ),
             ),
-            // 3. 沉浸式控制层
-            if (_showControls) _buildControlsLayer(context, state),
-            // 4. 手势居中反馈层
+            if (state.activeSubtitleText != null)
+              Positioned(
+                bottom: _showControls ? 100 : 40,
+                left: 20, right: 20,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                    child: Text(
+                      state.activeSubtitleText!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        shadows: [Shadow(blurRadius: 2, color: Colors.black)],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_showControls) _buildControlsLayer(context, state, isLocal),
             if (_isGestureActive && _activeGesture != 'seek') _buildGestureHUD(),
-            // 5. 快进反馈（底部）
-            if (_isGestureActive && _activeGesture == 'seek') _buildSeekHUD(controller),
+            if (_isGestureActive && _activeGesture == 'seek') _buildSeekHUD(state),
           ],
         ),
       ),
     );
   }
 
-  // ================= UI 组件构建 =================
-
-  Widget _buildControlsLayer(BuildContext context, PlaybackState state) {
+  Widget _buildControlsLayer(BuildContext context, PlaybackState state, bool isLocal) {
     return Container(
       color: Colors.black26,
       child: Stack(
         children: [
-          // 顶部返回与标题
           Positioned(
             top: 0, left: 0, right: 0,
-            child: SafeArea(
+            child: Container(
+              padding: const EdgeInsets.only(top: 40, left: 16, right: 16, bottom: 16),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(colors: [Colors.black87, Colors.transparent], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+              ),
               child: Row(
                 children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    onPressed: () => Navigator.pop(context),
-                  ),
+                  IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context)),
                   Expanded(
-                    child: Text(
-                      widget.animeTitle ?? widget.title ?? '正在播放',
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: Text(widget.animeTitle ?? '本地播放', style: const TextStyle(color: Colors.white, fontSize: 16), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.list, color: Colors.white),
-                    onPressed: () {
-                      Scaffold.of(context).openEndDrawer();
-                      _startHideControlsTimer();
+                  if (widget.episodes != null && widget.episodes!.isNotEmpty)
+                    IconButton(
+                      icon: const Icon(Icons.list, color: Colors.white),
+                      onPressed: () {
+                        Scaffold.of(context).openEndDrawer();
+                        _startHideControlsTimer();
+                      },
+                    ),
+                  PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert, color: Colors.white),
+                    onSelected: (value) {
+                      if (value == 'pick_video') _pickLocalVideo();
+                      if (value == 'pick_sub') _pickLocalSubtitle();
+                      if (value == 'toggle_decoder') _toggleDecoder();
+                      if (value == 'download') {
+                        // 🔥 核心：加入下载队列
+                        final url = widget.videoUrl ?? widget.episodeUrl ?? '';
+                        if (url.startsWith('http')) {
+                          ref.read(downloadServiceProvider).addDownload(
+                            url,
+                            '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch.toString()}.mp4',
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 已加入下载队列')));
+                        }
+                      }
                     },
+                    itemBuilder: (context) => [
+                      if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
+                      const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
+                      PopupMenuItem(
+                        value: 'toggle_decoder',
+                        child: Text(state.useSoftwareDecoder ? '当前：软件解码 (点击切换硬件)' : '当前：硬件解码 (点击切换软件)'),
+                      ),
+                      // 🔥 菜单项：下载视频
+                      if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
+                    ],
                   ),
                 ],
               ),
             ),
           ),
-          // 中央播放/暂停
           Center(
             child: IconButton(
               iconSize: 64,
@@ -290,7 +360,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               },
             ),
           ),
-          // 底部进度条及时间
           Positioned(
             bottom: 0, left: 0, right: 0,
             child: Container(
@@ -357,7 +426,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
-  Widget _buildSeekHUD(VideoPlayerController controller) {
+  Widget _buildSeekHUD(PlaybackState state) {
     return Align(
       alignment: Alignment.bottomCenter,
       child: Container(
@@ -365,7 +434,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
         child: Text(
-          _formatDuration(Duration(milliseconds: (controller.value.duration.inMilliseconds * _seekPosition).toInt())),
+          _formatDuration(Duration(milliseconds: (state.duration.inMilliseconds * _seekPosition).toInt())),
           style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
         ),
       ),
@@ -399,7 +468,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           ),
                           onTap: () {
                             Navigator.pop(context);
-                            // TODO: 切换视频源的逻辑
                           },
                         );
                       },

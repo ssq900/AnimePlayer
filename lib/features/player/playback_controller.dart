@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import '../../services/storage_service.dart';
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
+import '../../services/subtitle_service.dart';
 
 enum GestureMode { brightness, volume, seek }
 
@@ -17,6 +19,11 @@ class PlaybackState {
   final GestureMode gestureMode;
   final double brightness;
   final double volume;
+  
+  // 🔥 新增：解码与字幕状态
+  final bool useSoftwareDecoder;
+  final List<SubtitleItem> subtitles;
+  final String? activeSubtitleText;
 
   const PlaybackState({
     this.controller,
@@ -28,6 +35,9 @@ class PlaybackState {
     this.gestureMode = GestureMode.seek,
     this.brightness = 1.0,
     this.volume = 1.0,
+    this.useSoftwareDecoder = false,
+    this.subtitles = const [],
+    this.activeSubtitleText,
   });
 
   PlaybackState copyWith({
@@ -40,6 +50,9 @@ class PlaybackState {
     GestureMode? gestureMode,
     double? brightness,
     double? volume,
+    bool? useSoftwareDecoder,
+    List<SubtitleItem>? subtitles,
+    String? activeSubtitleText,
   }) {
     return PlaybackState(
       controller: controller ?? this.controller,
@@ -51,6 +64,9 @@ class PlaybackState {
       gestureMode: gestureMode ?? this.gestureMode,
       brightness: brightness ?? this.brightness,
       volume: volume ?? this.volume,
+      useSoftwareDecoder: useSoftwareDecoder ?? this.useSoftwareDecoder,
+      subtitles: subtitles ?? this.subtitles,
+      activeSubtitleText: activeSubtitleText ?? this.activeSubtitleText,
     );
   }
 }
@@ -61,7 +77,6 @@ class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
   Timer? _saveTimer;
   
-  // 记录当前播放的上下文（用于存库）
   String _currentUrl = '';
   String _animeTitle = '';
   String _episodeTitle = '';
@@ -76,21 +91,39 @@ class PlaybackController extends Notifier<PlaybackState> {
     return const PlaybackState();
   }
 
-  Future<void> initialize(String url, {String animeTitle = '未知番剧', String episodeTitle = '未知剧集', String ruleId = ''}) async {
+  Future<void> initialize(
+    String url, {
+    String animeTitle = '未知番剧',
+    String episodeTitle = '未知剧集',
+    String ruleId = '',
+    bool useSoftwareDecoder = false,
+  }) async {
     _currentUrl = url;
     _animeTitle = animeTitle;
     _episodeTitle = episodeTitle;
     _ruleId = ruleId;
 
     state.controller?.dispose();
-    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
-    state = state.copyWith(controller: controller, isInitialized: false);
+    
+    // 🔥 根据路径判断是本地文件还是网络流
+    final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
+    final options = VideoPlayerOptions(
+      enableSoftwareDecoding: useSoftwareDecoder, // 🔥 核心：传入解码选项
+    );
+
+    final controller = isLocal
+        ? VideoPlayerController.file(File(url), videoPlayerOptions: options)
+        : VideoPlayerController.networkUrl(Uri.parse(url), videoPlayerOptions: options);
+
+    state = state.copyWith(controller: controller, isInitialized: false, useSoftwareDecoder: useSoftwareDecoder);
     await controller.initialize();
 
-    // 🔥 断点续播：从本地读取上次播放进度
-    final record = await _storage.getPlaybackRecord(url);
-    if (record != null && record.progress > 0) {
-      await controller.seekTo(Duration(milliseconds: record.progress));
+    // 断点续播仅对网络流有效
+    if (!isLocal) {
+      final record = await _storage.getPlaybackRecord(url);
+      if (record != null && record.progress > 0) {
+        await controller.seekTo(Duration(milliseconds: record.progress));
+      }
     }
 
     controller.addListener(_onTick);
@@ -102,19 +135,36 @@ class PlaybackController extends Notifier<PlaybackState> {
     state = state.copyWith(isPlaying: true);
   }
 
+  // 🔥 新增：加载本地字幕
+  Future<void> loadSubtitle(String filePath) async {
+    final subtitles = await SubtitleService.loadFromFile(filePath);
+    state = state.copyWith(subtitles: subtitles);
+  }
+
   void _onTick() {
     final c = state.controller;
     if (c == null) return;
     
+    final pos = c.value.position;
+    
+    // 🔥 查找当前时间对应的字幕
+    String? activeText;
+    for (final sub in state.subtitles) {
+      if (pos >= sub.start && pos <= sub.end) {
+        activeText = sub.text;
+        break;
+      }
+    }
+
     state = state.copyWith(
-      position: c.value.position,
+      position: pos,
       duration: c.value.duration,
       isPlaying: c.value.isPlaying,
       playbackSpeed: c.value.playbackSpeed,
+      activeSubtitleText: activeText,
     );
 
-    // 🔥 节流保存：每 5 秒触发一次写库
-    if (c.value.isPlaying) {
+    if (c.value.isPlaying && _currentUrl.startsWith('http')) {
       _saveTimer?.cancel();
       _saveTimer = Timer(const Duration(seconds: 5), _saveProgressToLocal);
     }
@@ -138,14 +188,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     await _storage.upsertPlaybackRecord(record);
   }
 
-  void updateGestureMode(GestureMode mode) {
-    state = state.copyWith(gestureMode: mode);
-  }
-
-  void setBrightness(double v) {
-    state = state.copyWith(brightness: v.clamp(0.0, 1.0));
-  }
-
+  void updateGestureMode(GestureMode mode) => state = state.copyWith(gestureMode: mode);
+  void setBrightness(double v) => state = state.copyWith(brightness: v.clamp(0.0, 1.0));
   void setVolume(double v) {
     final clamped = v.clamp(0.0, 1.0);
     state = state.copyWith(volume: clamped);

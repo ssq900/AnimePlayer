@@ -44,6 +44,7 @@ dependencies:
   flutter_local_notifications: ^18.0.1  
   speech_to_text: ^7.0.0                
   dlna_dart: ^0.1.2                     # 🔥 解除锁死
+  nice_downloader: ^1.0.2 # IDM 风格多线程下载
 
 dev_dependencies:
   flutter_test:

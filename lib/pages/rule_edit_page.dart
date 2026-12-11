@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/rule.dart';
 import '../services/storage_service.dart';
+import 'rule_generator_page.dart'; // 🔥 引入可视化抓取页
 
 class RuleEditPage extends StatefulWidget {
   final AnimeRule rule;
@@ -38,7 +39,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
     _searchUrlCtrl = TextEditingController(text: widget.rule.searchUrl);
     _searchListCtrl = TextEditingController(text: widget.rule.searchSelector);
     
-    // 如果旧版有合并的选择器，迁移到新版
+    // 兼容旧版合并的选择器
     _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : widget.rule.animeLinkSelector);
     _searchResultCtrl = TextEditingController(text: widget.rule.searchResultSelector);
     
@@ -81,7 +82,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
       chapterRoadsSelector: _chapterRoadsCtrl.text.trim(),
       chapterResultSelector: _chapterResultCtrl.text.trim(),
       episodeLinkSelector: _episodeLinkCtrl.text.trim(),
-      // 继承已有的字段
+      // 保留原有的 CSS/JSON 模式和元数据
       animeLinkSelector: widget.rule.animeLinkSelector,
       episodeListSelector: widget.rule.episodeListSelector,
       searchSelectorCss: widget.rule.searchSelectorCss,
@@ -94,6 +95,9 @@ class _RuleEditPageState extends State<RuleEditPage> {
       useNativePlayer: _useNativePlayer,
       successCount: widget.rule.successCount,
       failCount: widget.rule.failCount,
+      lastSuccessTime: widget.rule.lastSuccessTime,
+      lastFailureReason: widget.rule.lastFailureReason,
+      lastFailureStage: widget.rule.lastFailureStage,
     );
 
     try {
@@ -103,6 +107,31 @@ class _RuleEditPageState extends State<RuleEditPage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('保存失败: $e'), backgroundColor: Colors.red));
     } finally {
       if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  // 🔥 核心方法：唤起可视化抓取页面并回填
+  Future<void> _pickSelector(TextEditingController targetController) async {
+    final baseUrl = _baseUrlCtrl.text.trim();
+    if (baseUrl.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先填写 BaseURL'), backgroundColor: Colors.orange),
+      );
+      return;
+    }
+
+    final result = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RuleGeneratorPage(initialUrl: baseUrl),
+      ),
+    );
+
+    if (result != null && result['selector'] != null) {
+      targetController.text = result['selector'];
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✅ 选择器已回填'), backgroundColor: Colors.green),
+      );
     }
   }
 
@@ -159,22 +188,47 @@ class _RuleEditPageState extends State<RuleEditPage> {
             ),
 
             const Divider(height: 32),
-            Text('XPath 解析规则 (若该源已被自动转换为 CSS/JSON 模式，则以下内容可留空)', style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant)),
+            Text('XPath/CSS 解析规则 (若该源已被自动转换，则以下内容可留空)', style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant)),
             const SizedBox(height: 8),
 
-            _buildTextField(_searchListCtrl, 'SearchList', '//div[1]/div/div/section/div//div'),
-            _buildTextField(_searchNameCtrl, 'SearchName', '//div/div[2]/h6/a'),
-            _buildTextField(_searchResultCtrl, 'SearchResult', '//div/div[2]/h6/a'),
-            _buildTextField(_chapterRoadsCtrl, 'ChapterRoads', '//div[1]/div[2]/div/div[1]/section[2]'),
-            _buildTextField(_chapterResultCtrl, 'ChapterResult (剧集列表)', '//div[2]/div[2]/div/div/div[2]/div[1]//a'),
-            _buildTextField(_episodeLinkCtrl, '视频播放链接选择器', '//video/@src'),
+            // 🔥 带有可视化抓取按钮的输入框
+            _buildTextField(
+              _searchListCtrl, 'SearchList', '//div[1]/div/div/section/div//div',
+              onPick: () => _pickSelector(_searchListCtrl),
+            ),
+            _buildTextField(
+              _searchNameCtrl, 'SearchName', '//div/div[2]/h6/a',
+              onPick: () => _pickSelector(_searchNameCtrl),
+            ),
+            _buildTextField(
+              _searchResultCtrl, 'SearchResult', '//div/div[2]/h6/a',
+              onPick: () => _pickSelector(_searchResultCtrl),
+            ),
+            _buildTextField(
+              _chapterRoadsCtrl, 'ChapterRoads', '//div[1]/div[2]/div/div[1]/section[2]',
+              onPick: () => _pickSelector(_chapterRoadsCtrl),
+            ),
+            _buildTextField(
+              _chapterResultCtrl, 'ChapterResult (剧集列表)', '//div[2]/div[2]/div/div/div[2]/div[1]//a',
+              onPick: () => _pickSelector(_chapterResultCtrl),
+            ),
+            _buildTextField(
+              _episodeLinkCtrl, '视频播放链接选择器', '//video/@src',
+              onPick: () => _pickSelector(_episodeLinkCtrl),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildTextField(TextEditingController controller, String label, String hint, {bool required = false}) {
+  Widget _buildTextField(
+    TextEditingController controller, 
+    String label, 
+    String hint, {
+    bool required = false,
+    VoidCallback? onPick,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: TextFormField(
@@ -183,6 +237,14 @@ class _RuleEditPageState extends State<RuleEditPage> {
           labelText: label,
           hintText: hint,
           border: const OutlineInputBorder(),
+          // 🔥 右侧增加手势图标
+          suffixIcon: onPick != null
+              ? IconButton(
+                  icon: const Icon(Icons.touch_app, color: Colors.blue),
+                  tooltip: '可视化抓取选择器',
+                  onPressed: onPick,
+                )
+              : null,
         ),
         validator: required ? (v) => v == null || v.trim().isEmpty ? '此项必填' : null : null,
       ),

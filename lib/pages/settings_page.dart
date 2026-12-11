@@ -12,7 +12,8 @@ import '../utils/animeko_adapter.dart';
 import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
 import 'debugger_page.dart';
-import 'history_page.dart'; // 🔥 引入新建的历史记录页
+import 'history_page.dart';
+import 'download_page.dart'; // 🔥 引入下载管理页
 
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
@@ -381,8 +382,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: const Text('查看播放历史记录'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () {
-                  // 🔥 跳转到历史记录页
                   Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage()));
+                },
+              ),
+              // 🔥 新增：下载管理入口
+              ListTile(
+                leading: const Icon(Icons.download),
+                title: const Text('下载管理'),
+                subtitle: const Text('查看下载队列与进度 (IDM多线程)'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const DownloadPage()));
                 },
               ),
               ExpansionTile(

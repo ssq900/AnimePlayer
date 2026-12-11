@@ -15,6 +15,7 @@ class PlaybackState {
   final bool isInitialized;
   final PlaybackStatus status;
   final String? errorMessage;
+  final Map<String, String> httpHeaders;
   final Duration position;
   final Duration duration;
   final bool isPlaying;
@@ -32,6 +33,7 @@ class PlaybackState {
     this.isInitialized = false,
     this.status = PlaybackStatus.idle,
     this.errorMessage,
+    this.httpHeaders = const <String, String>{},
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.isPlaying = false,
@@ -51,6 +53,7 @@ class PlaybackState {
     String? errorMessage,
     bool clearError = false,
     bool? clearController,
+    Map<String, String>? httpHeaders,
     Duration? position,
     Duration? duration,
     bool? isPlaying,
@@ -67,6 +70,7 @@ class PlaybackState {
       isInitialized: isInitialized ?? this.isInitialized,
       status: status ?? this.status,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      httpHeaders: httpHeaders ?? this.httpHeaders,
       position: position ?? this.position,
       duration: duration ?? this.duration,
       isPlaying: isPlaying ?? this.isPlaying,
@@ -122,6 +126,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       isInitialized: false,
       status: PlaybackStatus.loading,
       clearError: true,
+      httpHeaders: httpHeaders ?? const <String, String>{},
       isPlaying: false,
       useSoftwareDecoder: useSoftwareDecoder,
     );

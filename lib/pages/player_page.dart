@@ -37,7 +37,7 @@ class PlayerPage extends ConsumerStatefulWidget {
 
 class _PlayerPageState extends ConsumerState<PlayerPage> {
   List<DanmakuItem> _currentDanmakus = [];
-  bool _isLoadingDanmaku = true;
+  bool _isLoadingDanmaku = false;
 
   bool _showControls = true;
   Timer? _hideControlsTimer;
@@ -55,7 +55,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   void initState() {
     super.initState();
     _initPlayer();
-    _loadDanmaku();
     _startHideControlsTimer();
   }
 
@@ -76,20 +75,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     });
   }
 
-  Future<void> _loadDanmaku() async {
-    await Future.delayed(const Duration(seconds: 1));
-    if (mounted) {
-      setState(() {
-        _currentDanmakus = List.generate(200, (index) => DanmakuItem(
-          time: index * 0.5,
-          text: '测试弹幕 $index 号，Canvas 渲染不卡顿',
-          color: index % 3 == 0 ? 0xFF0000 : 0xFFFFFF,
-          type: index % 10 == 0 ? 1 : 0,
-        ));
-        _isLoadingDanmaku = false;
-      });
-    }
-  }
 
   void _startHideControlsTimer() {
     _hideControlsTimer?.cancel();
@@ -422,9 +407,20 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         '${_formatDuration(state.position)} / ${_formatDuration(state.duration)}',
                         style: const TextStyle(color: Colors.white, fontSize: 12),
                       ),
-                      Text(
-                        '${state.playbackSpeed}x',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      PopupMenuButton<double>(
+                        tooltip: '播放速度',
+                        initialValue: state.playbackSpeed,
+                        onSelected: (speed) {
+                          ref.read(playbackControllerProvider.notifier).setPlaybackSpeed(speed);
+                          _startHideControlsTimer();
+                        },
+                        itemBuilder: (_) => const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+                            .map((v) => PopupMenuItem(value: v, child: Text('${v}x')))
+                            .toList(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          child: Text('${state.playbackSpeed}x 速度', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        ),
                       ),
                     ],
                   ),

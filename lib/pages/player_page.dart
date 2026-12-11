@@ -134,6 +134,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       episodeTitle: widget.episodeTitle ?? '未知',
       ruleId: widget.rule?.id ?? '',
       useSoftwareDecoder: !state.useSoftwareDecoder,
+      httpHeaders: state.httpHeaders,
     ).then((_) {
       ref.read(playbackControllerProvider).controller?.seekTo(currentPos);
     });

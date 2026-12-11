@@ -60,14 +60,11 @@ class DandanplayService {
     Map<String, String> queryParameters = const {},
   }) async {
     final (appId, secret) = await readCredentials();
-    if (appId.isEmpty || secret.isEmpty) {
-      throw StateError('请先在弹幕设置中配置弹弹play AppId / AppSecret');
-    }
+    final headers = appId.isNotEmpty && secret.isNotEmpty
+        ? _signedHeaders(appId, secret, path)
+        : const {'Accept': 'application/json', 'User-Agent': 'AnimePlayer/1.0'};
     final uri = Uri.parse('$_base$path').replace(queryParameters: queryParameters);
-    final response = await _getApiResponse(
-      uri,
-      _signedHeaders(appId, secret, path),
-    );
+    final response = await _getApiResponse(uri, headers);
     if (response.statusCode != 200) {
       throw Exception('弹弹play HTTP ${response.statusCode}');
     }

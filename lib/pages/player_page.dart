@@ -7,7 +7,8 @@ import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../services/danmaku_provider.dart';
-import '../services/download_service.dart'; // 🔥 引入下载服务
+import '../services/download_service.dart';
+import '../services/hls_mp4_service.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -104,6 +105,100 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (result != null && result.files.single.path != null) {
       await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
+    }
+  }
+
+  Future<void> _downloadCurrentMedia() async {
+    final state = ref.read(playbackControllerProvider);
+    final url = state.controller?.dataSource ?? widget.videoUrl ?? widget.episodeUrl ?? '';
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+
+    final uri = Uri.tryParse(url);
+    final isHls = uri?.path.toLowerCase().endsWith('.m3u8') ?? false;
+    final baseName = '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch}';
+    if (!isHls) {
+      await ref.read(downloadServiceProvider).addDownload(url, '$baseName.mp4');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已加入下载队列')));
+      }
+      return;
+    }
+
+    final service = HlsMp4Service();
+    final progress = ValueNotifier<double>(0);
+    final detail = ValueNotifier<String>('正在读取 M3U8 播放列表…');
+    var dialogClosed = false;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final task = service.convert(
+      url: url,
+      fileName: '$baseName.mp4',
+      headers: state.httpHeaders,
+      onProgress: (value, message) {
+        progress.value = value;
+        detail.value = message;
+      },
+    );
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('M3U8 转 MP4'),
+        content: SizedBox(
+          width: 300,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<double>(
+                valueListenable: progress,
+                builder: (_, value, __) => LinearProgressIndicator(
+                  value: value > 0 ? value : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ValueListenableBuilder<String>(
+                valueListenable: detail,
+                builder: (_, value, __) => Text(value),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '将优先直接封装音视频流，不重新编码。DRM 加密流或 MP4 不支持的编码可能无法转换。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await service.cancel();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              dialogClosed = true;
+            },
+            child: const Text('取消下载'),
+          ),
+        ],
+      ),
+    );
+
+    try {
+      final path = await task;
+      if (mounted) {
+        if (!dialogClosed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('MP4 已保存：$path')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        if (!dialogClosed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('M3U8 下载失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      progress.dispose();
+      detail.dispose();
     }
   }
 
@@ -336,17 +431,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'pick_video') _pickLocalVideo();
                       if (value == 'pick_sub') _pickLocalSubtitle();
                       if (value == 'toggle_decoder') _toggleDecoder();
-                      if (value == 'download') {
-                        // 🔥 核心：加入下载队列
-                        final url = widget.videoUrl ?? widget.episodeUrl ?? '';
-                        if (url.startsWith('http')) {
-                          ref.read(downloadServiceProvider).addDownload(
-                            url,
-                            '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch.toString()}.mp4',
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 已加入下载队列')));
-                        }
-                      }
+                      if (value == 'download') _downloadCurrentMedia();
                     },
                     itemBuilder: (context) => [
                       if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),

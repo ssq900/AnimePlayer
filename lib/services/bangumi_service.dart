@@ -280,7 +280,7 @@ class BangumiService {
       final parsedDate = DateTime.tryParse(dateText);
       final dayIndex = parsedDate != null
           ? parsedDate.weekday - 1
-          : (((rawDay['day_of_week'] as num?)?.toInt() ?? 1) - 1).clamp(0, 6);
+          : (((rawDay['day_of_week'] as num?)?.toInt() ?? 1) - 1).clamp(0, 6).toInt();
       final episodes = (rawDay['episodes'] as List?) ?? (rawDay['items'] as List?) ?? [];
       for (final rawItem in episodes) {
         if (rawItem is! Map<String, dynamic>) continue;

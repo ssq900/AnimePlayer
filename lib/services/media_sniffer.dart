@@ -39,12 +39,23 @@ class MediaSniffer {
           if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
             debugPrint('[MediaSniffer] 🎯 网络拦截到媒体流，立即销毁 WebView: $url');
             final headers = <String, String>{};
+            final mediaUri = Uri.tryParse(url);
+            final pageUri = Uri.tryParse(pageUrl);
+            final sameOrigin = mediaUri != null &&
+                pageUri != null &&
+                mediaUri.scheme == pageUri.scheme &&
+                mediaUri.host == pageUri.host &&
+                mediaUri.port == pageUri.port;
             const forwardedHeaders = {
-              'user-agent', 'referer', 'origin', 'cookie',
-              'authorization', 'accept', 'accept-language',
+              'user-agent', 'referer', 'origin',
+              'cookie', 'authorization', 'accept', 'accept-language',
             };
             request.headers?.forEach((key, value) {
-              if (forwardedHeaders.contains(key.toLowerCase()) && value.isNotEmpty) {
+              final lowerKey = key.toLowerCase();
+              final isCredential = lowerKey == 'cookie' || lowerKey == 'authorization';
+              if (forwardedHeaders.contains(lowerKey) &&
+                  (!isCredential || sameOrigin) &&
+                  value.isNotEmpty) {
                 headers[key] = value;
               }
             });

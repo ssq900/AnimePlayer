@@ -414,7 +414,25 @@ class BangumiService {
   }
 
   Future<BangumiSubject> fetchSubjectDetail(int id) async {
-    final data = await _request('/v0/subjects/$id');
-    return BangumiSubject.fromJson(data);
+    try {
+      final data = await _request('/v0/subjects/$id');
+      return BangumiSubject.fromJson(data);
+    } catch (bangumiError) {
+      try {
+        const query = r'''
+          query ($id: Int!) {
+            Media(id: $id, type: ANIME) {
+              id title { romaji english native }
+              coverImage { large } averageScore popularity description(asHtml: false)
+              episodes startDate { year month day }
+            }
+          }
+        ''';
+        final data = await _aniListQuery(query, {'id': id});
+        final media = data['Media'];
+        if (media is Map<String, dynamic>) return _fromAniListMedia(media);
+      } catch (_) {}
+      throw Exception('无法获取番剧详情：$bangumiError');
+    }
   }
 }

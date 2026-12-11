@@ -190,7 +190,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           errors.add('有一条规则缺少可识别的搜索配置');
           continue;
         }
-        unique['\${rule.name}|\${rule.baseUrl}'] = rule;
+        unique['${rule.name}|${rule.baseUrl}'] = rule;
       }
       final rules = unique.values.toList();
       if (rules.isEmpty) {
@@ -207,7 +207,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('识别到 \${rules.length} 条规则。确认后将添加到本地规则列表，不会覆盖其他规则。'),
+                Text('识别到 ${rules.length} 条规则。确认后将添加到本地规则列表，不会覆盖其他规则。'),
                 const SizedBox(height: 12),
                 Flexible(
                   child: ListView(
@@ -221,7 +221,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ),
                 ),
                 if (errors.isNotEmpty)
-                  Text('跳过 \${errors.length} 条无法识别的规则：\${errors.join('；')}',
+                  Text('跳过 ${errors.length} 条无法识别的规则：${errors.join('；')}',
                     style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
               ],
             ),
@@ -240,7 +240,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       await _loadRules();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已导入 $success / \${rules.length} 条 Animeko 规则')),
+          SnackBar(content: Text('已导入 $success / ${rules.length} 条 Animeko 规则')),
         );
       }
     } catch (e) {

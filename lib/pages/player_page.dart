@@ -113,6 +113,66 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
   }
 
+  Future<void> _selectAudioTrack() async {
+    final player = ref.read(playbackControllerProvider).player;
+    if (player == null) return;
+    final tracks = player.state.tracks.audio;
+    if (tracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('当前视频没有可切换的音轨')));
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('选择音轨')),
+            ...tracks.map((track) => ListTile(
+              title: Text(track.title?.isNotEmpty == true ? track.title! : '音轨 ${track.id}'),
+              subtitle: Text([track.language, track.codec, track.channels].where((v) => v != null && v.isNotEmpty).join(' · ')),
+              trailing: player.state.track.audio.id == track.id ? const Icon(Icons.check) : null,
+              onTap: () async {
+                await player.setAudioTrack(track);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            )),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectSubtitleTrack() async {
+    final player = ref.read(playbackControllerProvider).player;
+    if (player == null) return;
+    final tracks = player.state.tracks.subtitle;
+    if (tracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('当前视频没有内嵌字幕轨')));
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('选择字幕轨')),
+            ...tracks.map((track) => ListTile(
+              title: Text(track.title?.isNotEmpty == true ? track.title! : '字幕轨 ${track.id}'),
+              subtitle: Text([track.language, track.codec].where((v) => v != null && v.isNotEmpty).join(' · ')),
+              trailing: player.state.track.subtitle.id == track.id ? const Icon(Icons.check) : null,
+              onTap: () async {
+                await player.setSubtitleTrack(track);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            )),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _captureCurrentFrame() async {
     final state = ref.read(playbackControllerProvider);
     final player = state.player;
@@ -471,6 +531,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'download') _downloadCurrentMedia();
                       if (value == 'pip') _enterPictureInPicture();
                       if (value == 'capture') _captureCurrentFrame();
+                      if (value == 'audio_track') _selectAudioTrack();
+                      if (value == 'subtitle_track') _selectSubtitleTrack();
                       if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
                       if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
@@ -499,6 +561,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
                       if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
                       const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
+                      const PopupMenuItem(value: 'audio_track', child: Text('切换音轨')),
+                      const PopupMenuItem(value: 'subtitle_track', child: Text('切换内嵌字幕轨')),
                     ],
                   ),
                 ],

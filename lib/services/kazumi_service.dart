@@ -1,16 +1,52 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/rule.dart';
 import 'exceptions.dart';
 
 class KazumiService {
-  static const _indexUrl = 'https://raw.githubusercontent.com/Predidit/KazumiRules/main/index.json';
-  static const _baseRawUrl = 'https://raw.githubusercontent.com/Predidit/KazumiRules/main/';
+  static const _indexPaths = <String>[
+    'https://cdn.jsdelivr.net/gh/Predidit/KazumiRules@main/index.json',
+    'https://raw.githubusercontent.com/Predidit/KazumiRules/main/index.json',
+  ];
+  static const _ruleBases = <String>[
+    'https://cdn.jsdelivr.net/gh/Predidit/KazumiRules@main/',
+    'https://raw.githubusercontent.com/Predidit/KazumiRules/main/',
+  ];
+
+  Future<http.Response> _getWithFallback(List<String> urls) async {
+    Object? lastError;
+    for (final url in urls) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final response = await http.get(
+            Uri.parse(url),
+            headers: const {
+              'Accept': 'application/json',
+              'User-Agent': 'AnimePlayer/1.0',
+            },
+          ).timeout(const Duration(seconds: 12));
+          if (response.statusCode >= 200 && response.statusCode < 300) {
+            return response;
+          }
+          lastError = 'HTTP ${response.statusCode} from ${Uri.parse(url).host}';
+          if (response.statusCode == 404 || response.statusCode == 403) break;
+        } on TimeoutException catch (e) {
+          lastError = '连接超时: $e';
+        } catch (e) {
+          lastError = e;
+        }
+        if (attempt == 0) {
+          await Future.delayed(const Duration(milliseconds: 500));
+        }
+      }
+    }
+    throw NetworkException('所有 Kazumi 规则镜像均不可用。请检查网络、代理或稍后重试。最后错误: $lastError');
+  }
 
   Future<List<Map<String, dynamic>>> fetchRuleIndex() async {
     try {
-      final resp = await http.get(Uri.parse(_indexUrl)).timeout(const Duration(seconds: 15));
-      if (resp.statusCode != 200) throw NetworkException('HTTP ${resp.statusCode}');
+      final resp = await _getWithFallback(_indexPaths);
       final List<dynamic> data = jsonDecode(utf8.decode(resp.bodyBytes));
       return data.map((e) => e as Map<String, dynamic>).toList();
     } catch (e) {
@@ -20,9 +56,8 @@ class KazumiService {
 
   Future<Map<String, dynamic>> fetchRuleDetail(String fileName) async {
     try {
-      final url = '$_baseRawUrl$fileName';
-      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      if (resp.statusCode != 200) throw NetworkException('HTTP ${resp.statusCode}');
+      final safeName = fileName.replaceAll('..', '').replaceAll('\\', '/').replaceFirst(RegExp(r'^/+'), '');
+      final resp = await _getWithFallback(_ruleBases.map((base) => '$base$safeName').toList());
       return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     } catch (e) {
       throw NetworkException('拉取规则详情失败: $e');
@@ -30,25 +65,18 @@ class KazumiService {
   }
 
   Map<String, dynamic> convertKazumiRule(Map<String, dynamic> kRule) {
-    // 🔥 移除有损转换，直接使用原生 XPath 字段
     String baseUrl = kRule['searchURL'] ?? kRule['baseUrl'] ?? kRule['baseURL'] ?? '';
     String searchUrl = kRule['searchURL'] ?? '';
-    
     final searchSelector = kRule['searchList'] ?? kRule['searchResult'] ?? '';
     final animeLinkSelector = kRule['searchName'] ?? kRule['searchResultItem'] ?? '';
     final episodeListSelector = kRule['chapterResult'] ?? '';
     final episodeLinkSelector = kRule['episodeLink'] ?? '';
-
-    // 🔥 导入前的强校验
     if (baseUrl.isEmpty) throw RuleFormatException('规则缺少 BaseURL');
     if (searchSelector.isEmpty) throw RuleFormatException('规则缺少 SearchList (搜索容器)');
     if (animeLinkSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName (番剧名称)');
-    
-    // 如果 searchUrl 没有 {keyword}，尝试自动补全
     if (searchUrl.isNotEmpty && !searchUrl.contains('{keyword}')) {
       searchUrl = '$searchUrl{keyword}';
     }
-
     return {
       'name': kRule['name'] ?? '未命名规则',
       'baseUrl': baseUrl,

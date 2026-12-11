@@ -71,8 +71,8 @@ jobs:
                   )
           if 'android.permission.CHANGE_WIFI_MULTICAST_STATE' not in manifest:
               manifest = re.sub(
-                  r'(<manifest\\b[^>]*>)',
-                  r'\\1\\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>',
+                  r'(<manifest\b[^>]*>)',
+                  r'\1\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>',
                   manifest,
                   count=1,
                   flags=re.S,

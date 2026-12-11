@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:android_pip/android_pip.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:file_saver/file_saver.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -282,10 +283,18 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
     try {
       final path = await task;
+      final dot = baseName.lastIndexOf('.');
+      await FileSaver.instance.saveToGallery(
+        name: dot > 0 ? baseName.substring(0, dot) : baseName,
+        filePath: path,
+        fileExtension: 'mp4',
+        mimeType: MimeType.mp4,
+        album: 'AnimePlayer',
+      );
       if (mounted) {
         if (!dialogClosed && navigator.canPop()) navigator.pop();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('MP4 已保存：$path')),
+          const SnackBar(content: Text('MP4 已保存到相册 / AnimePlayer')),
         );
       }
     } catch (e) {

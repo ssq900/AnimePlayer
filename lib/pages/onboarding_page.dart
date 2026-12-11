@@ -12,15 +12,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
   final _controller = PageController();
   int _page = 0;
   bool _accepted = false;
-  bool _preferHardware = true;
-  bool _enableDanmaku = true;
+  double _defaultSpeed = 1.0;
 
   Future<void> _finish() async {
     if (!_accepted) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('onboarding_completed', true);
-    await prefs.setBool('preferred_hardware_decode', _preferHardware);
-    await prefs.setBool('danmaku_enabled', _enableDanmaku);
+    await prefs.setDouble('default_playback_speed', _defaultSpeed);
     if (mounted) Navigator.of(context).pushReplacementNamed('/home');
   }
 
@@ -112,19 +110,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
         const SizedBox(height: 10),
         const Text('这些选项可在后续设置中调整。'),
         const SizedBox(height: 18),
-        SwitchListTile(
+        ListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('优先使用硬件解码'),
-          subtitle: const Text('通常更省电；遇到黑屏或花屏时可在播放器中切换解码方式。'),
-          value: _preferHardware,
-          onChanged: (v) => setState(() => _preferHardware = v),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('启用弹幕显示'),
-          subtitle: const Text('可在播放时按需关闭，减少遮挡和性能占用。'),
-          value: _enableDanmaku,
-          onChanged: (v) => setState(() => _enableDanmaku = v),
+          title: const Text('默认播放速度'),
+          subtitle: const Text('播放时仍可随时调整'),
+          trailing: DropdownButton<double>(
+            value: _defaultSpeed,
+            items: const [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+                .map((v) => DropdownMenuItem(value: v, child: Text('${v}x')))
+                .toList(),
+            onChanged: (v) { if (v != null) setState(() => _defaultSpeed = v); },
+          ),
         ),
         const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('小提示：首次使用建议先导入一个可信规则源，再搜索番剧。网络不稳定时可稍后重试，或在设置中检查网络连接。'))),
       ],

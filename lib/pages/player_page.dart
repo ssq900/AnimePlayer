@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
@@ -18,7 +19,6 @@ import '../services/offline_cache_service.dart';
 import '../services/dandanplay_service.dart';
 import '../utils/episode_sort.dart';
 import 'offline_cache_page.dart';
-import 'dlna_cast_page.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -309,35 +309,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         );
       }
     }
-  }
-
-  Future<void> _openDlnaCast() async {
-    final state = ref.read(playbackControllerProvider);
-    final url = state.sourceUrl;
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        !uri.path.toLowerCase().endsWith('.mp4') ||
-        state.httpHeaders.isNotEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('当前资源暂不支持 DLNA：需要电视可直接访问的 MP4 地址，且不能依赖 Cookie/请求头。'),
-          ),
-        );
-      }
-      return;
-    }
-    if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DlnaCastPage(
-          mediaUrl: url,
-          title: widget.episodeTitle ?? widget.title ?? 'AnimePlayer',
-        ),
-      ),
-    );
   }
 
   Future<void> _downloadCurrentMedia() async {
@@ -651,158 +622,281 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     );
   }
 
+  void _seekBy(Duration offset) {
+    final state = ref.read(playbackControllerProvider);
+    if (state.duration.inMilliseconds <= 0) return;
+    final target = state.position + offset;
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (target > state.duration ? state.duration : target);
+    ref.read(playbackControllerProvider.notifier).seek(clamped);
+    _startHideControlsTimer();
+  }
+
   Widget _buildControlsLayer(BuildContext context, PlaybackState state, bool isLocal) {
+    final position = state.duration.inMilliseconds <= 0
+        ? 0.0
+        : (state.position.inMilliseconds / state.duration.inMilliseconds).clamp(0.0, 1.0);
     return Container(
-      color: Colors.black26,
+      color: Colors.black12,
       child: Stack(
         children: [
           Positioned(
-            top: 0, left: 0, right: 0,
-            child: Container(
-              padding: const EdgeInsets.only(top: 40, left: 16, right: 16, bottom: 16),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(colors: [Colors.black87, Colors.transparent], begin: Alignment.topCenter, end: Alignment.bottomCenter),
-              ),
-              child: Row(
-                children: [
-                  IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context)),
-                  Expanded(
-                    child: Text(widget.animeTitle ?? '本地播放', style: const TextStyle(color: Colors.white, fontSize: 16), maxLines: 1, overflow: TextOverflow.ellipsis),
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 18),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xDD000000), Colors.transparent],
                   ),
-                  if (widget.episodes != null && widget.episodes!.isNotEmpty)
+                ),
+                child: Row(
+                  children: [
                     IconButton(
-                      icon: const Icon(Icons.list, color: Colors.white),
-                      onPressed: () {
-                        Scaffold.of(context).openEndDrawer();
+                      tooltip: '返回',
+                      icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.animeTitle ?? widget.title ?? '本地播放',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          ),
+                          if ((widget.episodeTitle ?? '').isNotEmpty)
+                            Text(
+                              widget.episodeTitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (widget.episodes != null && widget.episodes!.isNotEmpty)
+                      IconButton(
+                        tooltip: '选集',
+                        icon: const Icon(Icons.playlist_play_rounded, color: Colors.white),
+                        onPressed: () => Scaffold.of(context).openEndDrawer(),
+                      ),
+                    PopupMenuButton<String>(
+                      tooltip: '更多播放工具',
+                      icon: const Icon(Icons.more_vert, color: Colors.white),
+                      onSelected: (value) {
+                        if (value == 'pick_video') _pickLocalVideo();
+                        if (value == 'pick_sub') _pickLocalSubtitle();
+                        if (value == 'toggle_decoder') _toggleDecoder();
+                        if (value == 'download') _downloadCurrentMedia();
+                        if (value == 'pip') _enterPictureInPicture();
+                        if (value == 'capture') _captureCurrentFrame();
+                        if (value == 'audio_track') _selectAudioTrack();
+                        if (value == 'subtitle_track') _selectSubtitleTrack();
+                        if (value == 'offline_cache') _cacheCurrentMedia();
+                        if (value == 'open_cache') Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineCachePage()));
+                        if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
+                        if (value == 'background') ref.read(playbackControllerProvider.notifier).toggleBackgroundPlayback();
+                        if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
+                        if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
+                        if (value == 'subtitle_delay_plus') {
+                          final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                          ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current + 250);
+                        }
+                        if (value == 'subtitle_delay_minus') {
+                          final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                          ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current - 250);
+                        }
                         _startHideControlsTimer();
                       },
+                      itemBuilder: (context) => [
+                        if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
+                        const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
+                        PopupMenuItem(value: 'loop', child: Text(state.loopEnabled ? '关闭单集循环' : '开启单集循环')),
+                        const PopupMenuItem(value: 'subtitle_larger', child: Text('字幕放大')),
+                        const PopupMenuItem(value: 'subtitle_smaller', child: Text('字幕缩小')),
+                        const PopupMenuItem(value: 'subtitle_delay_minus', child: Text('字幕提前 0.25 秒')),
+                        const PopupMenuItem(value: 'subtitle_delay_plus', child: Text('字幕延后 0.25 秒')),
+                        PopupMenuItem(
+                          value: 'toggle_decoder',
+                          child: Text(state.useSoftwareDecoder ? '当前：软件解码 (切换硬件)' : '当前：硬件解码 (切换软件)'),
+                        ),
+                        if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载到本地')),
+                        if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
+                        const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
+                        const PopupMenuItem(value: 'audio_track', child: Text('切换音轨')),
+                        const PopupMenuItem(value: 'subtitle_track', child: Text('切换内嵌字幕轨')),
+                        if (!isLocal) const PopupMenuItem(value: 'offline_cache', child: Text('保存到离线缓存')),
+                        const PopupMenuItem(value: 'open_cache', child: Text('查看离线缓存')),
+                      ],
                     ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, color: Colors.white),
-                    onSelected: (value) {
-                      if (value == 'pick_video') _pickLocalVideo();
-                      if (value == 'pick_sub') _pickLocalSubtitle();
-                      if (value == 'toggle_decoder') _toggleDecoder();
-                      if (value == 'download') _downloadCurrentMedia();
-                      if (value == 'cast') _openDlnaCast();
-                      if (value == 'pip') _enterPictureInPicture();
-                      if (value == 'capture') _captureCurrentFrame();
-                      if (value == 'audio_track') _selectAudioTrack();
-                      if (value == 'subtitle_track') _selectSubtitleTrack();
-                      if (value == 'offline_cache') _cacheCurrentMedia();
-                      if (value == 'open_cache') Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineCachePage()));
-                      if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
-                      if (value == 'background') ref.read(playbackControllerProvider.notifier).toggleBackgroundPlayback();
-                      if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
-                      if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
-                      if (value == 'subtitle_delay_plus') {
-                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
-                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current + 250);
-                      }
-                      if (value == 'subtitle_delay_minus') {
-                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
-                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current - 250);
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
-                      const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
-                      PopupMenuItem(value: 'loop', child: Text(state.loopEnabled ? '关闭单集循环' : '开启单集循环')),
-                      const PopupMenuItem(value: 'subtitle_larger', child: Text('字幕放大')),
-                      const PopupMenuItem(value: 'subtitle_smaller', child: Text('字幕缩小')),
-                      const PopupMenuItem(value: 'subtitle_delay_minus', child: Text('字幕提前 0.25 秒')),
-                      const PopupMenuItem(value: 'subtitle_delay_plus', child: Text('字幕延后 0.25 秒')),
-                      PopupMenuItem(
-                        value: 'toggle_decoder',
-                        child: Text(state.useSoftwareDecoder ? '当前：软件解码 (点击切换硬件)' : '当前：硬件解码 (点击切换软件)'),
-                      ),
-                      // 🔥 菜单项：下载视频
-                      if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
-                      if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
-                      if (Platform.isAndroid && !isLocal) const PopupMenuItem(value: 'cast', child: Text('DLNA 投屏到电视')), 
-                      const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
-                      const PopupMenuItem(value: 'audio_track', child: Text('切换音轨')),
-                      const PopupMenuItem(value: 'subtitle_track', child: Text('切换内嵌字幕轨')),
-                      if (!isLocal) const PopupMenuItem(value: 'offline_cache', child: Text('保存到离线缓存（仅应用内）')),
-                      const PopupMenuItem(value: 'open_cache', child: Text('查看离线缓存')),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
           Center(
-            child: IconButton(
-              iconSize: 64,
-              icon: Icon(
-                state.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
-                color: Colors.white70,
-              ),
-              onPressed: () {
-                if (state.isPlaying) {
-                  ref.read(playbackControllerProvider.notifier).togglePlayPause();
-                } else {
-                  ref.read(playbackControllerProvider.notifier).togglePlayPause();
-                }
-                _startHideControlsTimer();
-              },
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _roundPlayerButton(
+                  icon: Icons.replay_10_rounded,
+                  tooltip: '后退 10 秒',
+                  onPressed: () => _seekBy(const Duration(seconds: -10)),
+                  size: 48,
+                ),
+                const SizedBox(width: 28),
+                _roundPlayerButton(
+                  icon: state.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  tooltip: state.isPlaying ? '暂停' : '播放',
+                  onPressed: () {
+                    ref.read(playbackControllerProvider.notifier).togglePlayPause();
+                    _startHideControlsTimer();
+                  },
+                  size: 64,
+                  primary: true,
+                ),
+                const SizedBox(width: 28),
+                _roundPlayerButton(
+                  icon: Icons.forward_10_rounded,
+                  tooltip: '前进 10 秒',
+                  onPressed: () => _seekBy(const Duration(seconds: 10)),
+                  size: 48,
+                ),
+              ],
             ),
           ),
           Positioned(
-            bottom: 0, left: 0, right: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.transparent, Colors.black87],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Color(0xE6000000)],
+                  ),
                 ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Slider(
-                    value: state.duration.inMilliseconds <= 0
-                        ? 0
-                        : (state.position.inMilliseconds / state.duration.inMilliseconds).clamp(0.0, 1.0),
-                    onChanged: state.duration.inMilliseconds <= 0
-                        ? null
-                        : (value) => ref.read(playbackControllerProvider.notifier).seek(
-                              Duration(milliseconds: (state.duration.inMilliseconds * value).round()),
-                            ),
-                    activeColor: Colors.redAccent,
-                    inactiveColor: Colors.white24,
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '${_formatDuration(state.position)} / ${_formatDuration(state.duration)}',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                        activeTrackColor: Theme.of(context).colorScheme.primary,
+                        inactiveTrackColor: Colors.white30,
+                        thumbColor: Colors.white,
                       ),
-                      PopupMenuButton<double>(
-                        tooltip: '播放速度',
-                        initialValue: state.playbackSpeed,
-                        onSelected: (speed) {
-                          ref.read(playbackControllerProvider.notifier).setPlaybackSpeed(speed);
-                          _startHideControlsTimer();
-                        },
-                        itemBuilder: (_) => const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-                            .map((v) => PopupMenuItem(value: v, child: Text('${v}x')))
-                            .toList(),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          child: Text('${state.playbackSpeed}x 速度', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      child: Slider(
+                        value: position,
+                        onChanged: state.duration.inMilliseconds <= 0
+                            ? null
+                            : (value) => ref.read(playbackControllerProvider.notifier).seek(
+                                  Duration(milliseconds: (state.duration.inMilliseconds * value).round()),
+                                ),
+                        onChangeStart: (_) => _hideControlsTimer?.cancel(),
+                        onChangeEnd: (_) => _startHideControlsTimer(),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Text(
+                          '\${_formatDuration(state.position)} / \${_formatDuration(state.duration)}',
+                          style: const TextStyle(color: Colors.white, fontSize: 12, fontFeatures: [FontFeature.tabularFigures()]),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                        const Spacer(),
+                        _compactToolButton(
+                          icon: Icons.subtitles_rounded,
+                          label: '字幕',
+                          onPressed: _selectSubtitleTrack,
+                        ),
+                        const SizedBox(width: 14),
+                        _compactToolButton(
+                          icon: Icons.audiotrack_rounded,
+                          label: '音轨',
+                          onPressed: _selectAudioTrack,
+                        ),
+                        const SizedBox(width: 14),
+                        PopupMenuButton<double>(
+                          tooltip: '播放速度',
+                          initialValue: state.playbackSpeed,
+                          onSelected: (speed) {
+                            ref.read(playbackControllerProvider.notifier).setPlaybackSpeed(speed);
+                            _startHideControlsTimer();
+                          },
+                          itemBuilder: (_) => const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+                              .map((v) => PopupMenuItem(value: v, child: Text('\${v}x')))
+                              .toList(),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.speed_rounded, color: Colors.white70, size: 17),
+                              const SizedBox(width: 4),
+                              Text('\${state.playbackSpeed}x', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _roundPlayerButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    required double size,
+    bool primary = false,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      iconSize: size,
+      style: IconButton.styleFrom(
+        foregroundColor: Colors.white,
+        backgroundColor: primary ? Colors.white24 : Colors.black38,
+        fixedSize: Size(size + 18, size + 18),
+      ),
+      icon: Icon(icon),
+    );
+  }
+
+  Widget _compactToolButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onPressed,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white70, size: 17),
+          const SizedBox(width: 4),
+          Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
         ],
       ),
     );

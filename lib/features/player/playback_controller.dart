@@ -269,7 +269,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   }
 
   void setSubtitleOffset(int milliseconds) {
-    state = state.copyWith(subtitleOffsetMs: milliseconds.clamp(-10000, 10000));
+    state = state.copyWith(subtitleOffsetMs: milliseconds.clamp(-10000, 10000).toInt());
     _onTick();
   }
 

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.animeplayer.shortcuts",
+  "name": "常用工具快捷入口",
+  "version": "1.0.0",
+  "description": "示例：快速打开资源站或应用内页面",
+  "actions": [
+    {
+      "type": "open_url",
+      "label": "打开资源站",
+      "value": "https://example.com"
+    },
+    {
+      "type": "open_builtin",
+      "label": "打开离线缓存",
+      "value": "offline_cache"
+    },
+    {
+      "type": "open_builtin",
+      "label": "打开规则管理",
+      "value": "rules"
+    }
+  ]
+}

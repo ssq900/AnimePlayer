@@ -48,6 +48,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   double _brightness = 1.0;
   double _volume = 0.5;
   double _seekPosition = 0.0;
+  double _subtitleFontSize = 18.0;
   String _activeGesture = '';
   bool _isGestureActive = false;
   double _gestureStartX = 0;
@@ -397,7 +398,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 18,
+                        fontSize: _subtitleFontSize,
                         fontWeight: FontWeight.bold,
                         shadows: [Shadow(blurRadius: 2, color: Colors.black)],
                       ),
@@ -448,10 +449,26 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'toggle_decoder') _toggleDecoder();
                       if (value == 'download') _downloadCurrentMedia();
                       if (value == 'pip') _enterPictureInPicture();
+                      if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
+                      if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34));
+                      if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34));
+                      if (value == 'subtitle_delay_plus') {
+                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current + 250);
+                      }
+                      if (value == 'subtitle_delay_minus') {
+                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current - 250);
+                      }
                     },
                     itemBuilder: (context) => [
                       if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
                       const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
+                      PopupMenuItem(value: 'loop', child: Text(state.loopEnabled ? '关闭单集循环' : '开启单集循环')),
+                      const PopupMenuItem(value: 'subtitle_larger', child: Text('字幕放大')),
+                      const PopupMenuItem(value: 'subtitle_smaller', child: Text('字幕缩小')),
+                      const PopupMenuItem(value: 'subtitle_delay_minus', child: Text('字幕提前 0.25 秒')),
+                      const PopupMenuItem(value: 'subtitle_delay_plus', child: Text('字幕延后 0.25 秒')),
                       PopupMenuItem(
                         value: 'toggle_decoder',
                         child: Text(state.useSoftwareDecoder ? '当前：软件解码 (点击切换硬件)' : '当前：硬件解码 (点击切换软件)'),

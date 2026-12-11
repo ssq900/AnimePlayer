@@ -17,6 +17,7 @@ import 'download_page.dart';
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
 import 'settings_appearance_page.dart';
+import 'local_media_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -381,6 +382,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.video_library_outlined, color: colorScheme.primary),
+              title: const Text('本地媒体库'),
+              subtitle: const Text('导入并管理本地视频，播放时可加载 SRT / VTT 字幕'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LocalMediaPage())),
+            ),
+          ),
+          const SizedBox(height: 12),
           // ==================== 1. 播放历史与视频源 ====================
           _buildSectionTitle('播放历史与视频源'),
           _buildCardGroup(

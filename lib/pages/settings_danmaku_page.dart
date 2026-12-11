@@ -105,7 +105,7 @@ class _SettingsDanmakuPageState extends ConsumerState<SettingsDanmakuPage> {
           const Divider(height: 32),
           const ListTile(
             title: Text('弹弹play开放弹幕网络'),
-            subtitle: Text('配置 AppId / AppSecret 后，播放器可按番剧名和集数自动匹配并下载弹幕。凭证使用系统安全存储，不写入普通设置文件。'),
+            subtitle: Text('无需凭证即可尝试使用弹弹play新番和热播数据；配置 AppId / AppSecret 后，播放器还可按番剧名和集数自动匹配并下载弹幕。凭证使用系统安全存储，不写入普通设置文件。'),
           ),
           if (_loadingCredentials)
             const Center(child: Padding(

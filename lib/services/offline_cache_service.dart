@@ -127,10 +127,25 @@ class OfflineCacheService {
       videoPath = '${taskDir.path}/$safeTitle${_extension(uri.path)}';
       final client = http.Client();
       try {
-        final request = http.Request('GET', uri)..headers.addAll(headers);
-        final response = await client.send(request).timeout(const Duration(seconds: 30));
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw HttpException('HTTP ${response.statusCode}');
+        var currentUri = uri;
+        var safeHeaders = await HlsMp4Service().safeHeadersForPlayback(url, headers);
+        http.StreamedResponse? response;
+        for (var redirect = 0; redirect <= 5; redirect++) {
+          final request = http.Request('GET', currentUri)
+            ..headers.addAll(safeHeaders)
+            ..followRedirects = false;
+          response = await client.send(request).timeout(const Duration(seconds: 30));
+          if (response.statusCode < 300 || response.statusCode >= 400) break;
+          final location = response.headers['location'];
+          if (location == null || location.isEmpty) break;
+          final nextUri = currentUri.resolve(location);
+          if (!_sameOrigin(currentUri, nextUri)) {
+            safeHeaders = _withoutCredentials(safeHeaders);
+          }
+          currentUri = nextUri;
+        }
+        if (response == null || response.statusCode < 200 || response.statusCode >= 300) {
+          throw HttpException('HTTP ${response?.statusCode ?? 'unknown'}');
         }
         final total = response.contentLength ?? 0;
         var received = 0;
@@ -191,6 +206,14 @@ class OfflineCacheService {
     entries.removeWhere((item) => item.id == entry.id);
     await _saveEntries(entries);
   }
+
+  Map<String, String> _withoutCredentials(Map<String, String> headers) =>
+      Map.fromEntries(headers.entries.where((entry) =>
+          entry.key.toLowerCase() != 'cookie' &&
+          entry.key.toLowerCase() != 'authorization'));
+
+  bool _sameOrigin(Uri a, Uri b) =>
+      a.scheme == b.scheme && a.host == b.host && a.port == b.port;
 
   String _safeName(String value) {
     final name = value.replaceAll(RegExp(r'[\\/:*?"<>|\\x00-\\x1F]'), '_').trim();

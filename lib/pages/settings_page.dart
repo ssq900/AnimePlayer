@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/rule.dart';
 import '../core/providers.dart'; // 🔥 引入统一注入的 Provider
@@ -113,6 +114,118 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           SnackBar(content: Text('转换失败: $e'), backgroundColor: Colors.red),
         );
       }
+    }
+  }
+
+  // ==================== Animeko 本地文件导入 ====================
+  Future<void> _importAnimekoFiles() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['json', 'txt'],
+      allowMultiple: true,
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+
+    final imported = <AnimeRule>[];
+    final errors = <String>[];
+
+    for (final file in picked.files) {
+      try {
+        final bytes = file.bytes;
+        if (bytes == null || bytes.isEmpty) {
+          throw Exception('文件内容为空或无法读取');
+        }
+        final decoded = jsonDecode(utf8.decode(bytes));
+        final dynamic candidates;
+        if (decoded is List) {
+          candidates = decoded;
+        } else if (decoded is Map<String, dynamic>) {
+          candidates = decoded['rules'] ?? decoded['sources'] ?? decoded['items'] ?? decoded['data'] ?? decoded;
+        } else {
+          throw const FormatException('JSON 顶层必须是对象或数组');
+        }
+
+        final entries = candidates is List ? candidates : [candidates];
+        var accepted = 0;
+        for (final entry in entries) {
+          if (entry is! Map<String, dynamic>) continue;
+          final rule = AnimekoAdapter.convert(entry);
+          if (rule == null || rule.baseUrl.isEmpty ||
+              rule.searchUrl.contains('api.example.com')) {
+            continue;
+          }
+          imported.add(rule);
+          accepted++;
+        }
+        if (accepted == 0) {
+          throw Exception('没有识别到可用的 Animeko 搜索源');
+        }
+      } catch (e) {
+        errors.add('${file.name}: $e');
+      }
+    }
+
+    if (!mounted) return;
+    if (imported.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('没有可导入的规则。\n${errors.join('\n')}'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    final uniqueRules = <String, AnimeRule>{};
+    for (final rule in imported) {
+      uniqueRules['${rule.name}|${rule.baseUrl}'] = rule;
+    }
+    final rules = uniqueRules.values.toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认导入 Animeko 规则'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('识别到 ${rules.length} 条规则，来自 ${picked.files.length} 个文件。'),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: rules.map((rule) => ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.rule_folder_outlined),
+                    title: Text(rule.name),
+                    subtitle: Text(rule.baseUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  )).toList(),
+                ),
+              ),
+              if (errors.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('${errors.length} 个文件未能解析：${errors.join('；')}', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('导入')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    var success = 0;
+    for (final rule in rules) {
+      if (await ref.read(ruleRepositoryProvider).upsertRule(rule)) success++;
+    }
+    await _loadRules();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已导入 $success / ${rules.length} 条 Animeko 规则'), backgroundColor: Colors.green),
+      );
     }
   }
 
@@ -480,8 +593,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           onPressed: _showKazumiRules,
                         ),
                         ActionChip(
+                          avatar: const Icon(Icons.folder_open, size: 16),
+                          label: const Text('Animeko 文件导入'),
+                          onPressed: _importAnimekoFiles,
+                        ),
+                        ActionChip(
                           avatar: const Icon(Icons.paste, size: 16),
-                          label: const Text('剪贴板导入'),
+                          label: const Text('JSON 剪贴板导入'),
                           onPressed: _importFromClipboard,
                         ),
                         ActionChip(

@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nice_downloader/nice_downloader.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:file_saver/file_saver.dart';
+import 'gallery_export_service.dart';
 
 class DownloadTaskInfo {
   final String id;
@@ -81,30 +81,17 @@ class DownloadService extends ChangeNotifier {
   Future<void> _exportToGallery(DownloadTaskInfo info) async {
     try {
       await Future.delayed(const Duration(milliseconds: 500));
-      final file = File(info.savePath);
-      if (!await file.exists() || await file.length() == 0) return;
       final dot = info.fileName.lastIndexOf('.');
       final name = dot > 0 ? info.fileName.substring(0, dot) : info.fileName;
       final extension = dot > 0 ? info.fileName.substring(dot + 1) : 'mp4';
-      final lowerExtension = extension.toLowerCase();
-      const videoMimeTypes = {
-        'mkv': 'video/x-matroska',
-        'webm': 'video/webm',
-        'mov': 'video/quicktime',
-        'avi': 'video/x-msvideo',
-        '3gp': 'video/3gpp',
-        'm4v': 'video/x-m4v',
-      };
-      final customMime = videoMimeTypes[lowerExtension];
-      if (lowerExtension != 'mp4' && customMime == null) return;
-      await FileSaver.instance.saveToGallery(
-        name: name,
+      final saved = await GalleryExportService().saveVideo(
         filePath: info.savePath,
-        fileExtension: extension,
-        mimeType: lowerExtension == 'mp4' ? MimeType.mp4Video : MimeType.custom,
-        customMimeType: customMime,
-        album: 'AnimePlayer',
+        name: name,
+        extension: extension,
       );
+      if (!saved) {
+        debugPrint('[DownloadService] Gallery export unavailable or permission denied');
+      }
     } catch (error) {
       debugPrint('[DownloadService] Gallery export failed: $error');
     }

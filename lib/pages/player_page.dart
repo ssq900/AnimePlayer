@@ -18,6 +18,7 @@ import '../services/offline_cache_service.dart';
 import '../services/dandanplay_service.dart';
 import '../utils/episode_sort.dart';
 import 'offline_cache_page.dart';
+import 'dlna_cast_page.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -308,6 +309,35 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         );
       }
     }
+  }
+
+  Future<void> _openDlnaCast() async {
+    final state = ref.read(playbackControllerProvider);
+    final url = state.sourceUrl;
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        !uri.path.toLowerCase().endsWith('.mp4') ||
+        state.httpHeaders.isNotEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('当前资源暂不支持 DLNA：需要电视可直接访问的 MP4 地址，且不能依赖 Cookie/请求头。'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DlnaCastPage(
+          mediaUrl: url,
+          title: widget.episodeTitle ?? widget.title ?? 'AnimePlayer',
+        ),
+      ),
+    );
   }
 
   Future<void> _downloadCurrentMedia() async {
@@ -654,6 +684,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'pick_sub') _pickLocalSubtitle();
                       if (value == 'toggle_decoder') _toggleDecoder();
                       if (value == 'download') _downloadCurrentMedia();
+                      if (value == 'cast') _openDlnaCast();
                       if (value == 'pip') _enterPictureInPicture();
                       if (value == 'capture') _captureCurrentFrame();
                       if (value == 'audio_track') _selectAudioTrack();
@@ -688,6 +719,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       // 🔥 菜单项：下载视频
                       if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
                       if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
+                      if (Platform.isAndroid && !isLocal) const PopupMenuItem(value: 'cast', child: Text('DLNA 投屏到电视')), 
                       const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
                       const PopupMenuItem(value: 'audio_track', child: Text('切换音轨')),
                       const PopupMenuItem(value: 'subtitle_track', child: Text('切换内嵌字幕轨')),

@@ -52,8 +52,8 @@ jobs:
               manifest = f.read()
           if 'android:supportsPictureInPicture=' not in manifest:
               manifest = re.sub(
-                  r'(<activity\\b[^>]*?)>',
-                  r'\\1 android:supportsPictureInPicture="true">',
+                  r'(<activity\b[^>]*?)>',
+                  r'\1 android:supportsPictureInPicture="true">',
                   manifest,
                   count=1,
                   flags=re.S,

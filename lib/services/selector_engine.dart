@@ -10,7 +10,7 @@ import 'package:xml/xpath.dart';
 import '../models/rule.dart';
 import '../utils/json_path_util.dart';
 import 'exceptions.dart';
-import 'media_sniffer.dart';
+import 'media_resolver.dart';
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {
@@ -19,13 +19,16 @@ extension XmlNodeExt on xml.XmlNode {
 }
 
 class SelectorEngine {
-  // 使用更真实的移动端 User-Agent
+  final MediaResolver _resolver;
+
   static const _httpHeaders = {
-    'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
   };
 
+  SelectorEngine({MediaResolver? resolver}) 
+      : _resolver = resolver ?? WebViewMediaResolver();
+
+  // ==================== 1. 核心网络抓取 ====================
   Future<String> fetchHtml(
     String url, {
     String? waitForSelector,
@@ -64,13 +67,20 @@ class SelectorEngine {
     HeadlessInAppWebView? webView;
     bool isDisposed = false;
 
+    void safeDispose() {
+      if (webView != null && !isDisposed) {
+        isDisposed = true;
+        try { webView.dispose(); } catch (_) {}
+      }
+    }
+
     try {
       webView = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(url: WebUri(url)),
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
-          userAgent: _httpHeaders['User-Agent'],
+          userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
         ),
         onLoadStop: (controller, pageUrl) async {
           if (completer.isCompleted) return;
@@ -91,11 +101,14 @@ class SelectorEngine {
             if (html != null && !completer.isCompleted) completer.complete(html.toString());
           } catch (e) {
             if (!completer.isCompleted) completer.completeError(NetworkException("提取HTML失败: $e"));
+          } finally {
+            safeDispose();
           }
         },
         onReceivedError: (controller, request, error) {
           if (!completer.isCompleted && request.isForMainFrame == true) {
             completer.completeError(NetworkException("网页加载失败: ${error.description}"));
+            safeDispose();
           }
         },
       );
@@ -103,19 +116,19 @@ class SelectorEngine {
       await webView.run();
       return await completer.future.timeout(
         timeout,
-        onTimeout: () => throw NetworkException('网页加载超时 (>${timeout.inSeconds}s)'),
+        onTimeout: () {
+          safeDispose();
+          throw NetworkException('网页加载超时 (>${timeout.inSeconds}s)');
+        },
       );
     } catch (e) {
+      safeDispose();
       if (e is AppException) rethrow;
       throw NetworkException('网络请求异常: $e');
-    } finally {
-      if (webView != null && !isDisposed) {
-        isDisposed = true;
-        try { await webView.dispose(); } catch (_) {}
-      }
     }
   }
 
+  // ==================== 2. 网页搜索 ====================
   Future<List<SearchResult>> search(AnimeRule rule, String keyword) async {
     if (rule.searchSelector.trim().isEmpty && rule.searchSelectorCss.trim().isEmpty && rule.searchUrl.trim().isEmpty) {
       throw ParseException('规则错误: 搜索URL或容器选择器为空');
@@ -141,7 +154,8 @@ class SelectorEngine {
     try {
       final data = jsonDecode(rawJson);
       final listData = JsonPathUtil.extractList(data, rule.searchSelectorCss);
-      if (listData.isEmpty) throw ParseException('JSON 列表中未找到数据');
+      if (listData.isEmpty) throw ParseException('JSON 列表中未找到数据: ${rule.searchSelectorCss}');
+
       final results = <SearchResult>[];
       for (final item in listData) {
         final title = JsonPathUtil.extractString(item, rule.animeLinkSelectorCss);
@@ -149,6 +163,8 @@ class SelectorEngine {
         if (title.isEmpty || link.isEmpty) continue;
         results.add(SearchResult(title: title.replaceAll(RegExp(r'\s+'), ' ').trim(), link: _absolute(rule.baseUrl, link), rule: rule));
       }
+      
+      if (results.isEmpty) throw ParseException('JSON 解析成功，但未能提取出任何有效条目，请检查字段名');
       return results;
     } catch (e) {
       throw ParseException('JSON 解析失败: $e');
@@ -158,7 +174,7 @@ class SelectorEngine {
   List<SearchResult> _searchWithCss(String rawHtml, AnimeRule rule, String keyword) {
     final doc = html_parser.parse(rawHtml);
     final containers = doc.querySelectorAll(rule.searchSelectorCss);
-    if (containers.isEmpty) throw ParseException('未找到搜索容器 (CSS)');
+    if (containers.isEmpty) throw ParseException('未找到搜索容器 (CSS: ${rule.searchSelectorCss})');
 
     final items = <dom.Element>[];
     if (rule.animeLinkSelectorCss.isNotEmpty) {
@@ -168,7 +184,11 @@ class SelectorEngine {
     } else {
       items.addAll(containers);
     }
-    return _filterAndMapCssResults(items, rule, keyword);
+
+    final results = _filterAndMapCssResults(items, rule, keyword);
+    if (results.isEmpty) throw ParseException('CSS 容器命中，但未能提取出标题或链接 (请检查子选择器)');
+    
+    return results;
   }
 
   List<SearchResult> _searchWithXPath(String rawHtml, AnimeRule rule, String keyword) {
@@ -177,18 +197,12 @@ class SelectorEngine {
     if (containerNodes.isEmpty) throw ParseException('未找到搜索容器 (XPath: ${rule.searchSelector})');
 
     List<xml.XmlNode> items = [];
-    
-    // 🔥 核心修复：正确处理相对路径
     String itemSelector = rule.searchResultSelector.isNotEmpty ? rule.searchResultSelector : rule.animeLinkSelector;
-    
+        
     if (itemSelector.isNotEmpty) {
-      // 如果是以 / 或 // 开头，转为相对路径 ./
       String relativeSelector = itemSelector;
-      if (relativeSelector.startsWith('//')) {
-        relativeSelector = '.$relativeSelector'; // '//div' -> './/div'
-      } else if (relativeSelector.startsWith('/')) {
-        relativeSelector = '.$relativeSelector'; // '/div' -> './div'
-      }
+      if (relativeSelector.startsWith('//')) relativeSelector = '.$relativeSelector';
+      else if (relativeSelector.startsWith('/')) relativeSelector = '.$relativeSelector';
       
       try {
         final linkXpath = _normalizeXpath(relativeSelector);
@@ -196,7 +210,6 @@ class SelectorEngine {
           items.addAll(node.xpath(linkXpath));
         }
       } catch (e) {
-        debugPrint('[SelectorEngine] 相对路径查询失败，降级为全局查询: $e');
         final linkXpath = _normalizeXpath(itemSelector);
         for (var node in containerNodes) {
           items.addAll(node.xpath(linkXpath));
@@ -205,9 +218,13 @@ class SelectorEngine {
     }
     if (items.isEmpty) items = containerNodes.toList();
 
-    return _filterAndMapXmlResults(items, rule, keyword);
+    final results = _filterAndMapXmlResults(items, rule, keyword);
+    if (results.isEmpty) throw ParseException('XPath 容器命中，但未能提取出标题或链接 (请检查 SearchName / SearchResult)');
+
+    return results;
   }
 
+  // ==================== 3. 提取剧集列表 ====================
   Future<List<EpisodeItem>> fetchEpisodes(AnimeRule rule, String detailUrl) async {
     if (rule.isJsonBased) return [];
 
@@ -223,16 +240,13 @@ class SelectorEngine {
       if (epSelector.trim().isEmpty) throw ParseException('剧集列表选择器为空');
       final doc = _parseHtmlToXmlDoc(rawHtml);
       
-      // 🔥 剧集同样处理相对路径
-      final relativeEpSelector = epSelector.startsWith('/') ? '.$epSelector' : epSelector;
-      
       if (rule.chapterRoadsSelector.isNotEmpty) {
         try {
           final roadNodes = doc.xpath(_normalizeXpath(rule.chapterRoadsSelector));
           if (roadNodes.isNotEmpty) {
             List<xml.XmlNode> eps = [];
             for (var road in roadNodes) {
-              eps.addAll(road.xpath(_normalizeXpath(relativeEpSelector)));
+              eps.addAll(road.xpath(_normalizeXpath(epSelector)));
             }
             if (eps.isNotEmpty) {
               return eps.whereType<xml.XmlElement>().map((el) => EpisodeItem(title: el.textContent.trim(), link: _absolute(rule.baseUrl, el.getAttribute('href') ?? ''))).where((e) => e.link.isNotEmpty).toList();
@@ -247,12 +261,12 @@ class SelectorEngine {
     }
   }
 
+  // ==================== 4. 解析播放地址 ====================
   Future<String> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
+    String extractedUrl = episodeUrl;
     if (rule.episodeLinkSelector.trim().isNotEmpty || rule.episodeLinkSelectorCss.trim().isNotEmpty) {
       try {
         final rawHtml = await fetchHtml(episodeUrl, strategy: rule.fetchStrategy);
-        String extractedUrl = episodeUrl;
-
         if (rule.isCssBased && rule.episodeLinkSelectorCss.isNotEmpty) {
           final doc = html_parser.parse(rawHtml);
           final el = doc.querySelector(rule.episodeLinkSelectorCss);
@@ -263,20 +277,23 @@ class SelectorEngine {
           final el = nodes.whereType<xml.XmlElement>().firstOrNull;
           if (el != null) extractedUrl = el.getAttribute('href') ?? el.getAttribute('src') ?? episodeUrl;
         }
-
-        if (extractedUrl.contains('.m3u8') || extractedUrl.contains('.mp4')) {
-          return _absolute(rule.baseUrl, extractedUrl);
-        }
-        episodeUrl = _absolute(rule.baseUrl, extractedUrl);
+        extractedUrl = _absolute(rule.baseUrl, extractedUrl);
       } catch (e) {
-        debugPrint('[SelectorEngine] 规则解析失败，降级嗅探: $e');
+        debugPrint('[SelectorEngine] 规则解析失败，准备进行主动探测: $e');
       }
     }
 
-    final sniffer = MediaSniffer();
-    return await sniffer.sniffMediaUrl(episodeUrl);
+    final uri = Uri.tryParse(extractedUrl);
+    final path = uri?.path.toLowerCase() ?? '';
+    
+    if (path.endsWith('.mp4') || path.endsWith('.m3u8') || path.endsWith('.flv') || path.endsWith('.avi') || path.endsWith('.mkv')) {
+      return extractedUrl;
+    }
+
+    return await _resolver.resolve(extractedUrl);
   }
 
+  // ==================== 5. 工具类与兼容层 ====================
   xml.XmlDocument parseHtml(String rawHtml) => _parseHtmlToXmlDoc(rawHtml);
 
   List<xml.XmlElement> findElements(xml.XmlNode context, String expr) {
@@ -284,6 +301,7 @@ class SelectorEngine {
     try {
       return context.xpath(_normalizeXpath(expr)).whereType<xml.XmlElement>().toList();
     } catch (e) {
+      debugPrint('[SelectorEngine] findElements error: $e');
       return [];
     }
   }
@@ -310,13 +328,13 @@ class SelectorEngine {
     try {
       return xml.XmlDocument.parse(cleaned);
     } catch (e) {
-      throw ParseException('网页 HTML 标签不规范 (XML解析崩溃)，建议改用 CSS 规则或切换 WebView');
+      debugPrint('[SelectorEngine] XML 解析崩溃: $e');
+      throw ParseException('网页 HTML 标签极度不规范 (XML解析崩溃)，建议改用 CSS 规则或更换此源');
     }
   }
 
   String _normalizeXpath(String xpath) {
     String res = xpath.trim();
-    // 如果是相对路径 .//，不强制加 //
     if (!res.startsWith('//') && !res.startsWith('/') && !res.startsWith('./') && !res.startsWith('.')) {
       res = '//$res';
     }

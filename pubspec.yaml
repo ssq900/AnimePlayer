@@ -20,7 +20,7 @@ dependencies:
   gbk_codec: ^0.4.0             
 
   # ==================== 状态管理与本地存储 ====================
-  flutter_riverpod: ^2.6.1
+  flutter_riverpod: 2.6.1
   shared_preferences: ^2.5.3
   path_provider: ^2.1.5
   synchronized: ^3.1.0+1        
@@ -28,13 +28,13 @@ dependencies:
 
   # ==================== 网页抓取与嗅探 ====================
   # 🔥 解除锁死，使用 ^ 兼容最新补丁版本（修复潜在的 API 或安全漏洞）
-  flutter_inappwebview: ^6.1.5   
-  url_launcher: ^6.3.1
+  flutter_inappwebview: 6.1.5   
+  url_launcher: 6.3.1
   file_picker: ^8.0.0+1
   
   # ==================== 播放器与手势控制 ====================
   # 🔥 解除锁死
-  video_player: ^2.9.5           
+  video_player: 2.9.5           
   screen_brightness: ^2.0.0     
   volume_controller: ^3.3.0     
   share_plus: ^10.1.1           
@@ -44,7 +44,7 @@ dependencies:
   flutter_local_notifications: ^18.0.1  
   speech_to_text: ^7.0.0                
   dlna_dart: ^0.1.2                     # 🔥 解除锁死
-  nice_downloader: ^1.0.2 # IDM 风格多线程下载
+  nice_downloader: 1.0.2 # IDM 风格多线程下载
 
 dev_dependencies:
   flutter_test:

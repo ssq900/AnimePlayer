@@ -92,6 +92,43 @@ class HlsMp4Service {
     });
   }
 
+  Future<String> captureFrame({
+    required String mediaUrl,
+    required Duration position,
+    Map<String, String> headers = const {},
+  }) async {
+    final directory = await getApplicationDocumentsDirectory();
+    final screenshotDirectory = Directory('${directory.path}/screenshots');
+    await screenshotDirectory.create(recursive: true);
+    final output = '${screenshotDirectory.path}/frame_${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+    var safeHeaders = headers;
+    final uri = Uri.tryParse(mediaUrl);
+    if (uri != null && uri.path.toLowerCase().endsWith('.m3u8')) {
+      safeHeaders = await _headersSafeForPlaylist(uri, headers);
+    }
+    final headerBlock = safeHeaders.entries
+        .where((entry) => entry.key.toLowerCase() != 'host' &&
+            entry.key.toLowerCase() != 'content-length')
+        .map((entry) => '${entry.key}: ${entry.value}\\r\\n')
+        .join();
+    final headerArgs = headerBlock.isEmpty ? '' : '-headers ${_quote(headerBlock)} ';
+    final seconds = (position.inMilliseconds / 1000).toStringAsFixed(3);
+    final command = '$headerArgs-ss $seconds -i ${_quote(mediaUrl)} '
+        '-frames:v 1 -q:v 2 -y ${_quote(output)}';
+    final session = await FFmpegKit.execute(command);
+    final returnCode = await session.getReturnCode();
+    if (!ReturnCode.isSuccess(returnCode)) {
+      final logs = await session.getOutput() ?? '';
+      throw StateError('截图失败：${logs.isEmpty ? '媒体源无法提取当前帧' : logs.substring(logs.length > 800 ? logs.length - 800 : 0)}');
+    }
+    final file = File(output);
+    if (!await file.exists() || await file.length() == 0) {
+      throw StateError('截图文件未生成');
+    }
+    return output;
+  }
+
   Future<void> cancel() async {
     _cancelRequested = true;
     final id = _activeSessionId;

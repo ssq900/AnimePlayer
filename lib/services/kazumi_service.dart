@@ -1,112 +1,62 @@
 import 'dart:convert';
-import 'network_client.dart'; // 引入统一网络客户端
-import 'exceptions.dart'; // 引入统一异常
+import 'package:http/http.dart' as http;
+import '../models/rule.dart';
+import 'exceptions.dart';
 
 class KazumiService {
-  final _client = NetworkClient().client;
-
-  static const List<String> _indexUrls = [
-    'https://raw.gitcode.com/gh_mirrors/ka/KazumiRules/raw/main/index.json',
-    'https://ghproxy.net/https://raw.githubusercontent.com/Predidit/KazumiRules/main/index.json',
-    'https://cdn.jsdelivr.net/gh/Predidit/KazumiRules@main/index.json',
-  ];
-
-  static const Map<String, String> _headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-    'Accept': 'application/json, text/plain, */*',
-  };
+  static const _indexUrl = 'https://raw.githubusercontent.com/Predidit/KazumiRules/main/index.json';
+  static const _baseRawUrl = 'https://raw.githubusercontent.com/Predidit/KazumiRules/main/';
 
   Future<List<Map<String, dynamic>>> fetchRuleIndex() async {
-    List<String> errors = [];
-    for (final url in _indexUrls) {
-      try {
-        final resp = await _client.get(Uri.parse(url), headers: _headers).timeout(const Duration(seconds: 10));
-        if (resp.statusCode == 200) {
-          final data = jsonDecode(resp.body);
-          if (data is List) {
-            return data.cast<Map<String, dynamic>>();
-          }
-          throw Exception('返回格式不是 List');
-        }
-        errors.add('${Uri.parse(url).host} 状态码: ${resp.statusCode}');
-      } catch (e) {
-        errors.add('${Uri.parse(url).host} 异常: $e');
-      }
+    try {
+      final resp = await http.get(Uri.parse(_indexUrl)).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) throw NetworkException('HTTP ${resp.statusCode}');
+      final List<dynamic> data = jsonDecode(utf8.decode(resp.bodyBytes));
+      return data.map((e) => e as Map<String, dynamic>).toList();
+    } catch (e) {
+      throw NetworkException('拉取 Kazumi 规则索引失败: $e');
     }
-    throw NetworkException('所有镜像均拉取失败:\n${errors.join('\n')}');
   }
 
   Future<Map<String, dynamic>> fetchRuleDetail(String fileName) async {
-    final urls = _indexUrls.map((u) => u.replaceAll('index.json', fileName)).toList();
-    List<String> errors = [];
-
-    for (final url in urls) {
-      try {
-        final resp = await _client.get(Uri.parse(url), headers: _headers).timeout(const Duration(seconds: 10));
-        if (resp.statusCode == 200) {
-          return jsonDecode(resp.body) as Map<String, dynamic>;
-        }
-        errors.add('${Uri.parse(url).host} 状态码: ${resp.statusCode}');
-      } catch (e) {
-        errors.add('${Uri.parse(url).host} 异常: $e');
-      }
+    try {
+      final url = '$_baseRawUrl$fileName';
+      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) throw NetworkException('HTTP ${resp.statusCode}');
+      return jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    } catch (e) {
+      throw NetworkException('拉取规则详情失败: $e');
     }
-    throw NetworkException('规则详情拉取失败:\n${errors.join('\n')}');
   }
 
-  String _xpathToCss(String xpath) {
-    if (xpath.isEmpty) return '';
-    String css = xpath.trim();
-    if (css.startsWith('.') || css.startsWith('#') || css.startsWith('//')) {
-      return css; // 如果是纯 CSS 或 原始 XPath，直接返回
-    }
-    
-    // 兼容兜底逻辑
-    css = css.replaceAll(RegExp(r'\[\d+\]'), '');
-    css = css.replaceAll(RegExp(r':nth-of-type\(\d+\)'), '');
-    css = css.replaceAll('//', ' ');
-    css = css.replaceAll('/', ' > ');
-    css = css.replaceAll(RegExp(r'\[@.*?\]'), '');
-    css = css.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (css.startsWith('>')) css = css.substring(1).trim();
-    
-    if (css.isEmpty) return 'a';
-    return css;
-  }
-
-  Map<String, String> convertKazumiRule(Map<String, dynamic> kRule) {
+  Map<String, dynamic> convertKazumiRule(Map<String, dynamic> kRule) {
+    // 🔥 移除有损转换，直接使用原生 XPath 字段
     String baseUrl = kRule['searchURL'] ?? kRule['baseUrl'] ?? kRule['baseURL'] ?? '';
-    baseUrl = baseUrl.replaceAll('@keyword', '{keyword}');
-    if (!baseUrl.contains('{keyword}')) {
-      baseUrl = kRule['baseURL'] ?? kRule['baseUrl'] ?? baseUrl;
-    }
-
+    String searchUrl = kRule['searchURL'] ?? '';
+    
     final searchSelector = kRule['searchList'] ?? kRule['searchResult'] ?? '';
     final animeLinkSelector = kRule['searchName'] ?? kRule['searchResultItem'] ?? '';
-    
-    String episodeList = kRule['chapterRoads'] ?? kRule['episodeList'] ?? '';
-    String episodeLink = 'video, iframe, source';
+    final episodeListSelector = kRule['chapterResult'] ?? '';
+    final episodeLinkSelector = kRule['episodeLink'] ?? '';
 
-    final chapter = kRule['chapter'];
-    if (chapter != null) {
-      if (chapter is! Map) {
-        throw RuleFormatException('规则格式损坏："chapter" 字段应为对象，实际为 ${chapter.runtimeType}');
-      }
-      episodeList = chapter['list'] ?? kRule['chapterRoads'] ?? '';
-      final customLink = chapter['link'] ?? kRule['chapterResult'] ?? '';
-      if (customLink.isNotEmpty) episodeLink = customLink;
-    } else {
-      final customLink = kRule['chapterResult'] ?? kRule['episodeLink'] ?? '';
-      if (customLink.isNotEmpty) episodeLink = customLink;
+    // 🔥 导入前的强校验
+    if (baseUrl.isEmpty) throw RuleFormatException('规则缺少 BaseURL');
+    if (searchSelector.isEmpty) throw RuleFormatException('规则缺少 SearchList (搜索容器)');
+    if (animeLinkSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName (番剧名称)');
+    
+    // 如果 searchUrl 没有 {keyword}，尝试自动补全
+    if (searchUrl.isNotEmpty && !searchUrl.contains('{keyword}')) {
+      searchUrl = '$searchUrl{keyword}';
     }
 
     return {
       'name': kRule['name'] ?? '未命名规则',
       'baseUrl': baseUrl,
+      'searchUrl': searchUrl,
       'searchSelector': searchSelector,
       'animeLinkSelector': animeLinkSelector,
-      'episodeListSelector': episodeList,
-      'episodeLinkSelector': episodeLink,
+      'episodeListSelector': episodeListSelector,
+      'episodeLinkSelector': episodeLinkSelector,
     };
   }
 }

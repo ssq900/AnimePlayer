@@ -11,10 +11,10 @@ class MediaSniffer {
     HeadlessInAppWebView? webView;
     bool isDisposed = false;
 
-    void disposeWebView() async {
+    void safeDispose() {
       if (webView != null && !isDisposed) {
         isDisposed = true;
-        try { await webView.dispose(); } catch (_) {}
+        try { webView.dispose(); } catch (_) {}
       }
     }
 
@@ -25,63 +25,51 @@ class MediaSniffer {
           javaScriptEnabled: true,
           mediaPlaybackRequiresUserGesture: false,
           useShouldInterceptRequest: true,
-          userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-G998B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+          userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
         ),
         onWebViewCreated: (controller) {
-          // 🔥 核心注入：注册 JS 通道，接收前端 hook 到的数据
           controller.addJavaScriptHandler(
             handlerName: 'interceptUrl',
             callback: (args) {
               final url = args[0].toString();
               if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
-                debugPrint('[MediaSniffer] 🎯 JS Injection 捕获到: $url');
+                debugPrint('[MediaSniffer] 🎯 捕获到媒体流，立即销毁 WebView: $url');
                 completer.complete(url);
-                disposeWebView();
+                safeDispose(); // 🔥 抓到瞬间就杀
               }
               return null;
             },
           );
         },
-        // 基础网络层拦截
         shouldInterceptRequest: (controller, request) async {
           final url = request.url.toString();
           if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
-            debugPrint('[MediaSniffer] 🎯 Network 拦截到: $url');
+            debugPrint('[MediaSniffer] 🎯 网络拦截到媒体流，立即销毁 WebView: $url');
             completer.complete(url);
-            disposeWebView();
+            safeDispose(); // 🔥 抓到瞬间就杀
           }
           return null;
         },
-        // 🔥 核心注入：页面加载完后立即执行劫持代码
         onLoadStop: (controller, url) async {
+          // 注入劫持脚本
           const jsCode = """
             (function() {
-              // 劫持 Fetch
               var originalFetch = window.fetch;
               window.fetch = function() {
                 var url = arguments[0];
-                if (typeof url === 'string') {
-                  window.flutter_inappwebview.callHandler('interceptUrl', url);
-                }
+                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
                 return originalFetch.apply(this, arguments);
               };
-              
-              // 劫持 XHR
               var originalOpen = XMLHttpRequest.prototype.open;
               XMLHttpRequest.prototype.open = function(method, url) {
-                if (typeof url === 'string') {
-                  window.flutter_inappwebview.callHandler('interceptUrl', url);
-                }
+                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
                 return originalOpen.apply(this, arguments);
               };
             })();
           """;
           try {
             await controller.evaluateJavascript(source: jsCode);
-            debugPrint('[MediaSniffer] JS 劫持代码注入成功');
-          } catch (e) {
-            debugPrint('[MediaSniffer] JS 注入失败: $e');
-          }
+          } catch (e) {}
         },
       );
 
@@ -90,16 +78,16 @@ class MediaSniffer {
       return await completer.future.timeout(
         timeout,
         onTimeout: () {
-          disposeWebView();
+          safeDispose();
           throw NetworkException('嗅探超时，未找到有效的视频流');
         },
       );
     } catch (e) {
-      disposeWebView();
+      safeDispose();
       if (e is AppException) rethrow;
       throw NetworkException('嗅探异常: $e');
     } finally {
-      disposeWebView();
+      safeDispose(); // 保底：无论如何，最后都要销毁
     }
   }
 }

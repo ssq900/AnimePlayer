@@ -141,6 +141,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   Future<void> _cacheCurrentMedia() async {
+    if (_isLoadingDanmaku) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('正在匹配弹幕，请稍后再保存离线缓存')),
+      );
+      return;
+    }
     final state = ref.read(playbackControllerProvider);
     final url = state.sourceUrl;
     if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) return;
@@ -314,8 +320,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final uri = Uri.tryParse(url);
     final isHls = uri?.path.toLowerCase().endsWith('.m3u8') ?? false;
     final baseName = '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch}';
+    final path = uri?.path ?? '';
+    final extension = path.contains('.') ? path.split('.').last.toLowerCase() : 'mp4';
+    final safeExtension = const {'mp4', 'mkv', 'webm', 'mov', 'avi', '3gp', 'm4v'}.contains(extension)
+        ? extension
+        : 'mp4';
     if (!isHls) {
-      await ref.read(downloadServiceProvider).addDownload(url, '$baseName.mp4');
+      await ref.read(downloadServiceProvider).addDownload(url, '$baseName.$safeExtension');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已加入下载队列')));
       }

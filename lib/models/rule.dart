@@ -5,22 +5,17 @@ class AnimeRule {
   final String name;
   final String version;
   final String baseUrl;
-  final String searchUrl; // 🔥 独立出来的搜索链接
+  final String searchUrl;
   
-  // 搜索相关的选择器
-  final String searchSelector; // 容器 (SearchList)
-  final String animeLinkSelector; // 旧版条目合并选择器
-  final String searchNameSelector; // 🔥 新增：SearchName
-  final String searchResultSelector; // 🔥 新增：SearchResult
-  
-  // 剧集相关的选择器
-  final String episodeListSelector; // 旧版剧集列表
-  final String chapterRoadsSelector; // 🔥 新增：线路选择
-  final String chapterResultSelector; // 🔥 新增：线路下的剧集
-  
+  final String searchSelector;
+  final String animeLinkSelector;
+  final String searchNameSelector;
+  final String searchResultSelector;
+  final String episodeListSelector;
+  final String chapterRoadsSelector;
+  final String chapterResultSelector;
   final String episodeLinkSelector;
   
-  // CSS 和 JSON 兼容字段
   final String searchSelectorCss;
   final String animeLinkSelectorCss;
   final String episodeListSelectorCss;
@@ -28,8 +23,8 @@ class AnimeRule {
   final bool isCssBased;
   final bool isJsonBased;
   final String fetchStrategy;
-  
-  final bool useNativePlayer; // 🔥 新增：内置播放器开关
+  final bool useNativePlayer;
+  final int tier; // 🔥 核心：Tier 质量阶级
 
   final int successCount;
   final int failCount;
@@ -59,6 +54,7 @@ class AnimeRule {
     this.isJsonBased = false,
     this.fetchStrategy = 'direct',
     this.useNativePlayer = true,
+    this.tier = 1, // 默认 Tier 1
     this.successCount = 0,
     this.failCount = 0,
     this.lastSuccessTime = 0,
@@ -84,7 +80,7 @@ class AnimeRule {
         'searchSelectorCss': searchSelectorCss, 'animeLinkSelectorCss': animeLinkSelectorCss,
         'episodeListSelectorCss': episodeListSelectorCss, 'episodeLinkSelectorCss': episodeLinkSelectorCss,
         'isCssBased': isCssBased, 'isJsonBased': isJsonBased, 'fetchStrategy': fetchStrategy,
-        'useNativePlayer': useNativePlayer,
+        'useNativePlayer': useNativePlayer, 'tier': tier,
         'successCount': successCount, 'failCount': failCount,
         'lastSuccessTime': lastSuccessTime, 'lastFailureReason': lastFailureReason, 'lastFailureStage': lastFailureStage,
       };
@@ -112,6 +108,7 @@ class AnimeRule {
       isJsonBased: j['isJsonBased'] ?? false,
       fetchStrategy: j['fetchStrategy'] ?? 'direct',
       useNativePlayer: j['useNativePlayer'] ?? true,
+      tier: j['tier'] ?? 1,
       successCount: j['successCount'] ?? 0, 
       failCount: j['failCount'] ?? 0,
       lastSuccessTime: j['lastSuccessTime'] ?? 0,
@@ -120,7 +117,11 @@ class AnimeRule {
     );
   }
 
-  AnimeRule copyWith({ String? searchSelectorCss, String? animeLinkSelectorCss, String? episodeListSelectorCss, String? episodeLinkSelectorCss, bool? isCssBased, bool? isJsonBased, String? fetchStrategy, String? lastFailureReason, String? lastFailureStage, int? lastSuccessTime, int? successCount, int? failCount }) {
+  AnimeRule copyWith({ 
+    String? searchSelectorCss, String? animeLinkSelectorCss, String? episodeListSelectorCss, String? episodeLinkSelectorCss, 
+    bool? isCssBased, bool? isJsonBased, String? fetchStrategy, int? tier, 
+    String? lastFailureReason, String? lastFailureStage, int? lastSuccessTime, int? successCount, int? failCount 
+  }) {
     return AnimeRule(
       id: this.id, name: this.name, version: this.version, baseUrl: this.baseUrl, searchUrl: this.searchUrl,
       searchSelector: this.searchSelector, animeLinkSelector: this.animeLinkSelector,
@@ -133,6 +134,7 @@ class AnimeRule {
       episodeLinkSelectorCss: episodeLinkSelectorCss ?? this.episodeLinkSelectorCss,
       isCssBased: isCssBased ?? this.isCssBased, isJsonBased: isJsonBased ?? this.isJsonBased,
       fetchStrategy: fetchStrategy ?? this.fetchStrategy, useNativePlayer: this.useNativePlayer,
+      tier: tier ?? this.tier,
       successCount: successCount ?? this.successCount, failCount: failCount ?? this.failCount,
       lastSuccessTime: lastSuccessTime ?? this.lastSuccessTime,
       lastFailureReason: lastFailureReason ?? this.lastFailureReason,

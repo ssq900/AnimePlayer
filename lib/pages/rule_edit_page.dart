@@ -29,7 +29,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
   String _fetchStrategy = 'direct';
   bool _useNativePlayer = true;
   bool _isJsonBased = false;
-  int _tier = 1; // 🔥 默认 Tier 1
+  int _tier = 1;
   bool _isSaving = false;
 
   @override
@@ -39,20 +39,16 @@ class _RuleEditPageState extends State<RuleEditPage> {
     _versionCtrl = TextEditingController(text: widget.rule.version);
     _baseUrlCtrl = TextEditingController(text: widget.rule.baseUrl);
     _searchUrlCtrl = TextEditingController(text: widget.rule.searchUrl);
-    
-    // 兼容读取：优先取 XPath 字段，如果是空的（可能是 JSON 模式）则从 Css 字段读
     _searchListCtrl = TextEditingController(text: widget.rule.searchSelector.isNotEmpty ? widget.rule.searchSelector : widget.rule.searchSelectorCss);
     _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : widget.rule.animeLinkSelectorCss);
     _searchResultCtrl = TextEditingController(text: widget.rule.searchResultSelector.isNotEmpty ? widget.rule.searchResultSelector : widget.rule.episodeListSelectorCss);
-    
     _chapterRoadsCtrl = TextEditingController(text: widget.rule.chapterRoadsSelector);
     _chapterResultCtrl = TextEditingController(text: widget.rule.chapterResultSelector.isNotEmpty ? widget.rule.chapterResultSelector : widget.rule.episodeListSelector);
     _episodeLinkCtrl = TextEditingController(text: widget.rule.episodeLinkSelector);
-    
     _fetchStrategy = widget.rule.fetchStrategy;
     _useNativePlayer = widget.rule.useNativePlayer;
     _isJsonBased = widget.rule.isJsonBased;
-    _tier = widget.rule.tier; // 初始化 Tier
+    _tier = widget.rule.tier;
   }
 
   @override
@@ -80,29 +76,23 @@ class _RuleEditPageState extends State<RuleEditPage> {
       version: _versionCtrl.text.trim(),
       baseUrl: _baseUrlCtrl.text.trim(),
       searchUrl: _searchUrlCtrl.text.trim(),
-      
-      // XPath / 通用字段
       searchSelector: _searchListCtrl.text.trim(),
       searchNameSelector: _searchNameCtrl.text.trim(),
       searchResultSelector: _searchResultCtrl.text.trim(),
       chapterRoadsSelector: _chapterRoadsCtrl.text.trim(),
       chapterResultSelector: _chapterResultCtrl.text.trim(),
       episodeLinkSelector: _episodeLinkCtrl.text.trim(),
-      
       animeLinkSelector: widget.rule.animeLinkSelector,
       episodeListSelector: widget.rule.episodeListSelector,
-      
-      // 核心桥接：如果是 JSON 模式，把输入框的值赋给底层 Json 引擎读取的 Css 字段
       searchSelectorCss: _isJsonBased ? _searchListCtrl.text.trim() : widget.rule.searchSelectorCss,
       animeLinkSelectorCss: _isJsonBased ? _searchNameCtrl.text.trim() : widget.rule.animeLinkSelectorCss,
       episodeListSelectorCss: _isJsonBased ? _searchResultCtrl.text.trim() : widget.rule.episodeListSelectorCss,
       episodeLinkSelectorCss: widget.rule.episodeLinkSelectorCss,
-      
       isCssBased: widget.rule.isCssBased,
       isJsonBased: _isJsonBased,
       fetchStrategy: _fetchStrategy,
       useNativePlayer: _useNativePlayer,
-      tier: _tier, // 🔥 保存 Tier
+      tier: _tier,
       successCount: widget.rule.successCount,
       failCount: widget.rule.failCount,
       lastSuccessTime: widget.rule.lastSuccessTime,
@@ -131,9 +121,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
 
     final result = await Navigator.push<Map<String, dynamic>>(
       context,
-      MaterialPageRoute(
-        builder: (_) => RuleGeneratorPage(initialUrl: baseUrl),
-      ),
+      MaterialPageRoute(builder: (_) => RuleGeneratorPage(initialUrl: baseUrl)),
     );
 
     if (result != null && result['selector'] != null) {
@@ -180,8 +168,6 @@ class _RuleEditPageState extends State<RuleEditPage> {
               onChanged: (v) => setState(() => _isJsonBased = v),
             ),
             const SizedBox(height: 8),
-
-            // 🔥 新增：Tier 下拉框
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8.0),
               child: DropdownButtonFormField<int>(
@@ -227,7 +213,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
             const Divider(height: 32),
             Text(
               _isJsonBased 
-                ? 'JSONPath 解析规则 (例如: $.data.list, $.name, $.url)'
+                ? r'JSONPath 解析规则 (例如: $.data.list, $.name, $.url)'
                 : 'XPath/CSS 解析规则 (若该源已被自动转换，则以下内容可留空)', 
               style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
             ),

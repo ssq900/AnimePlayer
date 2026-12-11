@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:video_player/video_player.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:android_pip/android_pip.dart';
 import 'package:share_plus/share_plus.dart';
@@ -114,16 +115,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   Future<void> _captureCurrentFrame() async {
     final state = ref.read(playbackControllerProvider);
-    final controller = state.controller;
-    if (controller == null || !controller.value.isInitialized) return;
+    final player = state.player;
+    if (player == null || !state.isInitialized) return;
     try {
-      final path = await HlsMp4Service().captureFrame(
-        mediaUrl: controller.dataSource,
-        position: state.position,
-        headers: state.httpHeaders,
-      );
+      final bytes = await player.screenshot(format: 'image/jpeg');
+      if (bytes == null || bytes.isEmpty) throw StateError('播放器未能生成截图');
       if (!mounted) return;
-      await Share.shareXFiles([XFile(path)], text: 'AnimePlayer 视频截图');
+      await Share.shareXFiles(
+        [XFile.fromData(bytes, mimeType: 'image/jpeg', name: 'animeplayer_frame.jpg')],
+        text: 'AnimePlayer 视频截图',
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -148,7 +149,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   Future<void> _downloadCurrentMedia() async {
     final state = ref.read(playbackControllerProvider);
-    final url = state.controller?.dataSource ?? widget.videoUrl ?? widget.episodeUrl ?? '';
+    final url = state.sourceUrl.isNotEmpty ? state.sourceUrl : (widget.videoUrl ?? widget.episodeUrl ?? '');
     if (!url.startsWith('http://') && !url.startsWith('https://')) return;
 
     final uri = Uri.tryParse(url);
@@ -242,19 +243,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   void _toggleDecoder() {
     final state = ref.read(playbackControllerProvider);
-    if (state.controller == null) return;
+    if (state.player == null) return;
     
     final currentPos = state.position;
     
     ref.read(playbackControllerProvider.notifier).initialize(
-      state.controller!.dataSource,
+      state.sourceUrl,
       animeTitle: widget.animeTitle ?? '未知',
       episodeTitle: widget.episodeTitle ?? '未知',
       ruleId: widget.rule?.id ?? '',
       useSoftwareDecoder: !state.useSoftwareDecoder,
       httpHeaders: state.httpHeaders,
     ).then((_) {
-      ref.read(playbackControllerProvider).controller?.seekTo(currentPos);
+      ref.read(playbackControllerProvider.notifier).seek(currentPos);
     });
   }
 
@@ -310,10 +311,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
 
   void _onGestureEnd(DragEndDetails details) {
     final state = ref.read(playbackControllerProvider);
-    if (_activeGesture == 'seek' && state.controller != null) {
+    if (_activeGesture == 'seek' && state.player != null) {
       final duration = state.duration;
       final targetMs = (duration.inMilliseconds * _seekPosition).toInt();
-      state.controller!.seekTo(Duration(milliseconds: targetMs));
+      ref.read(playbackControllerProvider.notifier).seek(Duration(milliseconds: targetMs));
     }
     setState(() => _isGestureActive = false);
     _startHideControlsTimer();
@@ -360,15 +361,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       );
     }
 
-    if (!state.isInitialized || state.controller == null) {
+    if (!state.isInitialized || state.player == null || state.videoController == null) {
       return const Scaffold(
         backgroundColor: Colors.black,
         body: Center(child: CircularProgressIndicator()),
       );
     }
 
-    final controller = state.controller!;
-    final isLocal = !controller.dataSource.startsWith('http');
+    final player = state.player!;
+    final isLocal = !state.sourceUrl.startsWith('http');
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -377,11 +378,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         behavior: HitTestBehavior.opaque,
         onTap: _toggleControls,
         onDoubleTap: () {
-          if (controller.value.isPlaying) {
-            controller.pause();
-          } else {
-            controller.play();
-          }
+          ref.read(playbackControllerProvider.notifier).togglePlayPause();
           _startHideControlsTimer();
         },
         onPanStart: _onGestureStart,
@@ -391,8 +388,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           children: [
             Center(
               child: AspectRatio(
-                aspectRatio: controller.value.aspectRatio,
-                child: VideoPlayer(controller),
+                aspectRatio: (player.state.width != null && player.state.height != null && player.state.height! > 0)
+                    ? player.state.width! / player.state.height!
+                    : 16 / 9,
+                child: Video(controller: state.videoController!),
               ),
             ),
             Positioned.fill(
@@ -515,9 +514,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
               onPressed: () {
                 if (state.isPlaying) {
-                  state.controller!.pause();
+                  ref.read(playbackControllerProvider.notifier).togglePlayPause();
                 } else {
-                  state.controller!.play();
+                  ref.read(playbackControllerProvider.notifier).togglePlayPause();
                 }
                 _startHideControlsTimer();
               },
@@ -537,10 +536,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  VideoProgressIndicator(
-                    state.controller!,
-                    allowScrubbing: true,
-                    colors: const VideoProgressColors(playedColor: Colors.redAccent, bufferedColor: Colors.white38, backgroundColor: Colors.white12),
+                  Slider(
+                    value: state.duration.inMilliseconds <= 0
+                        ? 0
+                        : (state.position.inMilliseconds / state.duration.inMilliseconds).clamp(0.0, 1.0),
+                    onChanged: state.duration.inMilliseconds <= 0
+                        ? null
+                        : (value) => ref.read(playbackControllerProvider.notifier).seek(
+                              Duration(milliseconds: (state.duration.inMilliseconds * value).round()),
+                            ),
+                    activeColor: Colors.redAccent,
+                    inactiveColor: Colors.white24,
                   ),
                   const SizedBox(height: 8),
                   Row(

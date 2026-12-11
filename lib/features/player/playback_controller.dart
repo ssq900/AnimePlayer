@@ -289,7 +289,6 @@ class PlaybackController extends Notifier<PlaybackState> {
   Future<void> loadSubtitle(String filePath) async {
     final subtitles = await SubtitleService.loadFromFile(filePath);
     state = state.copyWith(subtitles: subtitles);
-    await state.player?.setSubtitleTrack(SubtitleTrack.uri(filePath));
   }
 
   Future<void> setSubtitleTrack(SubtitleTrack track) async {

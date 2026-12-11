@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nice_downloader/nice_downloader.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -11,7 +12,7 @@ class DownloadTaskInfo {
   final String savePath;
   double progress;
   String speed;
-  DownloadStatus status; // 🔥 修改为 DownloadStatus
+  DownloadStatus status; // 🔥 修正为 DownloadStatus
   final DownloadTask task;
 
   DownloadTaskInfo({
@@ -22,17 +23,14 @@ class DownloadTaskInfo {
     required this.task,
     this.progress = 0.0,
     this.speed = '0 KB/s',
-    this.status = DownloadStatus.enqueued, // 🔥 修改为 DownloadStatus
+    this.status = DownloadStatus.idle, // 🔥 修正为 DownloadStatus.idle
   });
 }
 
 class DownloadService extends ChangeNotifier {
-  final Downloader _downloader = Downloader();
+  // 🔥 修正为 DownloadManager
+  final DownloadManager _manager = DownloadManager();
   final List<DownloadTaskInfo> tasks = [];
-
-  DownloadService() {
-    _downloader.init();
-  }
 
   Future<void> addDownload(String url, String fileName) async {
     final dir = await getApplicationDocumentsDirectory();
@@ -40,41 +38,34 @@ class DownloadService extends ChangeNotifier {
     if (!await downloadDir.exists()) {
       await downloadDir.create(recursive: true);
     }
-    
-    final savePath = '${downloadDir.path}/$fileName';
 
-    final task = _downloader.download(
+    // 🔥 使用 manager.createDownload
+    final task = await _manager.createDownload(
       url: url,
-      savePath: savePath,
-      numThreads: 8,
-      timeout: 30,
-      maxRetry: 3,
+      directory: downloadDir.path,
+      fileName: fileName,
     );
 
     final info = DownloadTaskInfo(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       url: url,
       fileName: fileName,
-      savePath: savePath,
+      savePath: '${downloadDir.path}/$fileName',
       task: task,
     );
 
     tasks.add(info);
     notifyListeners();
 
+    // 🔥 监听进度
     task.progressStream.listen((progress) {
-      info.progress = progress;
-      info.speed = _formatSpeed(task.speed);
-      info.status = task.status;
+      info.progress = progress.percent;
+      info.speed = progress.readableSpeed ?? '0 KB/s';
+      info.status = progress.status; // 🔥 progress.status 是 DownloadStatus
       notifyListeners();
     });
 
-    task.statusStream.listen((status) {
-      info.status = status;
-      notifyListeners();
-    });
-
-    task.start();
+    await task.start();
   }
 
   void pauseTask(DownloadTaskInfo info) {
@@ -91,17 +82,12 @@ class DownloadService extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _formatSpeed(int bytesPerSec) {
-    if (bytesPerSec < 1024) return '$bytesPerSec B/s';
-    if (bytesPerSec < 1024 * 1024) return '${(bytesPerSec / 1024).toStringAsFixed(1)} KB/s';
-    return '${(bytesPerSec / 1024 / 1024).toStringAsFixed(1)} MB/s';
-  }
-
   @override
   void dispose() {
-    _downloader.dispose();
+    _manager.dispose();
     super.dispose();
   }
 }
 
+// 🔥 确保导入了 flutter_riverpod
 final downloadServiceProvider = ChangeNotifierProvider((ref) => DownloadService());

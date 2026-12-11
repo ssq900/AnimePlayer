@@ -19,7 +19,7 @@ class PlaybackState {
   final GestureMode gestureMode;
   final double brightness;
   final double volume;
-  
+
   final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
@@ -75,7 +75,7 @@ final playbackControllerProvider = NotifierProvider<PlaybackController, Playback
 class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
   Timer? _saveTimer;
-  
+
   String _currentUrl = '';
   String _animeTitle = '';
   String _episodeTitle = '';
@@ -103,10 +103,10 @@ class PlaybackController extends Notifier<PlaybackState> {
     _ruleId = ruleId;
 
     state.controller?.dispose();
-    
+
     final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
-    
-    // 🔥 核心修复：移除官方 video_player 不支持的 enableSoftwareDecoding 参数
+
+    // 🔥 移除不支持的 enableSoftwareDecoding 参数
     final options = VideoPlayerOptions(
       mixWithOthers: true,
     );
@@ -142,9 +142,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   void _onTick() {
     final c = state.controller;
     if (c == null) return;
-    
+
     final pos = c.value.position;
-    
+
     String? activeText;
     for (final sub in state.subtitles) {
       if (pos >= sub.start && pos <= sub.end) {

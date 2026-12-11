@@ -129,7 +129,7 @@ class _SchedulePageState extends State<SchedulePage> {
                   return GestureDetector(
                     onTap: () {
                       Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => BangumiDetailPage(subjectId: subject.id),
+                        builder: (_) => BangumiDetailPage(subjectId: subject.id, subjectSource: subject.source),
                       ));
                     },
                     child: Container(

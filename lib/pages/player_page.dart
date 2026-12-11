@@ -15,6 +15,8 @@ import '../services/danmaku_provider.dart';
 import '../services/download_service.dart';
 import '../services/hls_mp4_service.dart';
 import '../services/offline_cache_service.dart';
+import '../services/dandanplay_service.dart';
+import '../utils/episode_sort.dart';
 import 'offline_cache_page.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
@@ -67,7 +69,26 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     super.initState();
     _currentDanmakus = widget.initialDanmakus ?? [];
     _initPlayer();
+    if (_currentDanmakus.isEmpty) _loadRemoteDanmaku();
     _startHideControlsTimer();
+  }
+
+  Future<void> _loadRemoteDanmaku() async {
+    final anime = (widget.animeTitle ?? widget.title ?? '').trim();
+    final episode = EpisodeSort.parse(widget.episodeTitle ?? '').episodeNumber;
+    if (anime.length < 2 || episode == null || episode <= 0) return;
+    if (mounted) setState(() => _isLoadingDanmaku = true);
+    try {
+      final items = await DandanplayService().fetchForEpisode(
+        animeTitle: anime,
+        episodeNumber: episode,
+      );
+      if (mounted) setState(() => _currentDanmakus = items);
+    } catch (error) {
+      debugPrint('[PlayerPage] DanDanPlay 弹幕加载失败: $error');
+    } finally {
+      if (mounted) setState(() => _isLoadingDanmaku = false);
+    }
   }
 
   void _initPlayer() {

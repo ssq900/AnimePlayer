@@ -210,6 +210,37 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(playbackControllerProvider);
     
+    if (state.status == PlaybackStatus.failed) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, color: Colors.white70, size: 44),
+                const SizedBox(height: 12),
+                const Text('视频初始化失败', style: TextStyle(color: Colors.white, fontSize: 18)),
+                const SizedBox(height: 8),
+                Text(
+                  state.errorMessage ?? '未知播放错误',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _initPlayer,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     if (!state.isInitialized || state.controller == null) {
       return const Scaffold(
         backgroundColor: Colors.black,

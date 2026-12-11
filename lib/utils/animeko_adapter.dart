@@ -10,8 +10,12 @@ class AnimekoAdapter {
       final searchConfig = args['searchConfig'] as Map<String, dynamic>? ?? args['search'] as Map<String, dynamic>? ?? args;
 
       // 1. 寻找搜索 URL
-      String searchUrl = searchConfig['searchUrl'] as String? ?? searchConfig['url'] as String? ?? '';
-      if (searchUrl.isEmpty) searchUrl = 'https://api.example.com/search?q={keyword}';
+      final String searchUrl =
+          searchConfig['searchUrl'] as String? ?? searchConfig['url'] as String? ?? '';
+      if (searchUrl.trim().isEmpty) {
+        debugPrint('[AnimekoAdapter] 缺少 searchConfig.searchUrl，拒绝导入不完整规则');
+        return null;
+      }
 
       String baseUrl = searchUrl.contains('{keyword}') ? searchUrl.split('{keyword}').first : searchUrl;
       if (baseUrl.endsWith('?') || baseUrl.endsWith('&')) {

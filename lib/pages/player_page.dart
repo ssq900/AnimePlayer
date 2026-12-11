@@ -567,7 +567,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 aspectRatio: (player.state.width != null && player.state.height != null && player.state.height! > 0)
                     ? player.state.width! / player.state.height!
                     : 16 / 9,
-                child: Video(controller: state.videoController!),
+                child: Video(controller: state.videoController!, controls: NoVideoControls),
               ),
             ),
             Positioned.fill(

@@ -41,6 +41,29 @@ class DandanplayService {
     };
   }
 
+  Future<Map<String, dynamic>> fetchJson(
+    String path, {
+    Map<String, String> queryParameters = const {},
+  }) async {
+    final (appId, secret) = await readCredentials();
+    if (appId.isEmpty || secret.isEmpty) {
+      throw StateError('请先在弹幕设置中配置弹弹play AppId / AppSecret');
+    }
+    final uri = Uri.parse('$_base$path').replace(queryParameters: queryParameters);
+    final response = await http.get(
+      uri,
+      headers: _signedHeaders(appId, secret, path),
+    ).timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) {
+      throw Exception('弹弹play HTTP ${response.statusCode}');
+    }
+    final json = jsonDecode(utf8.decode(response.bodyBytes));
+    if (json is! Map<String, dynamic> || json['success'] == false) {
+      throw Exception((json is Map ? json['errorMessage'] : null) ?? '弹弹play返回数据格式无效');
+    }
+    return json;
+  }
+
   Future<List<DanmakuItem>> fetchForEpisode({
     required String animeTitle,
     required int episodeNumber,

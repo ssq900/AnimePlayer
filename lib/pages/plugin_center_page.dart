@@ -8,7 +8,6 @@ import '../services/plugin_service.dart';
 import 'download_page.dart';
 import 'offline_cache_page.dart';
 import 'schedule_page.dart';
-import 'settings_page.dart';
 import 'rule_edit_page.dart';
 import '../models/rule.dart';
 
@@ -49,6 +48,10 @@ class _PluginCenterPageState extends State<PluginCenterPage> {
   }
 
   Future<void> _runAction(PluginAction action) async {
+    if (action.type == 'open_builtin' && action.value == 'settings') {
+      Navigator.pop(context);
+      return;
+    }
     switch (action.type) {
       case 'open_url':
         final uri = Uri.parse(action.value);
@@ -58,7 +61,7 @@ class _PluginCenterPageState extends State<PluginCenterPage> {
         break;
       case 'open_builtin':
         final Widget? page = switch (action.value) {
-          'settings' => const SettingsPage(),
+          'settings' => null,
           'schedule' => const SchedulePage(),
           'downloads' => const DownloadPage(),
           'offline_cache' => const OfflineCachePage(),

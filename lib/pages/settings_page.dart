@@ -8,11 +8,11 @@ import '../services/kazumi_service.dart';
 import '../services/sync_service.dart';
 import '../services/selector_engine.dart';
 import '../services/bangumi_service.dart';
-import '../services/exceptions.dart';
 import '../utils/animeko_adapter.dart';
-import '../utils/rule_migrator.dart'; // 🔥 引入转换器
+import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
 import 'debugger_page.dart';
+import 'history_page.dart'; // 🔥 引入新建的历史记录页
 
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
@@ -80,7 +80,7 @@ class _SettingsPageState extends State<SettingsPage> {
     await prefs.setString('webdav_pass', _passController.text.trim());
   }
 
-  // ==================== 一键转换 XPath 为 CSS ====================
+  // ==================== 一键转换 ====================
   Future<void> _convertXPathToCss() async {
     if (_rules.isEmpty) return;
     final confirm = await showDialog<bool>(
@@ -353,7 +353,6 @@ class _SettingsPageState extends State<SettingsPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
-          // 🔥 核心新增：一键转换按钮
           IconButton(
             icon: const Icon(Icons.transform),
             tooltip: '一键转换 XPath 为 CSS',
@@ -381,7 +380,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: const Text('历史记录'),
                 subtitle: const Text('查看播放历史记录'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () {},
+                onTap: () {
+                  // 🔥 跳转到历史记录页
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage()));
+                },
               ),
               ExpansionTile(
                 leading: const Icon(Icons.extension),

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter/foundation.dart';
 
 // ==================== 数据模型 ====================
 class BangumiSubject {
@@ -35,8 +34,9 @@ class BangumiSubject {
     // 1. 处理图片代理
     final images = j['images'] as Map<String, dynamic>?;
     String imageUrl = images?['large'] ?? images?['common'] ?? '';
-    if (imageUrl.isNotEmpty && imageUrl.contains('lain.bgm.tv')) {
-      imageUrl = imageUrl.replaceFirst('https://lain.bgm.tv', 'https://wsrv.nl/?url=lain.bgm.tv');
+    if (imageUrl.isNotEmpty && (imageUrl.contains('lain.bgm.tv') || imageUrl.contains('lain.bangumi.lat'))) {
+      imageUrl = imageUrl.replaceFirst('https://lain.bgm.tv', 'https://wsrv.nl/?url=lain.bgm.tv')
+                         .replaceFirst('https://lain.bangumi.lat', 'https://wsrv.nl/?url=lain.bangumi.lat');
     }
 
     // 2. 处理评分与人数
@@ -91,6 +91,7 @@ class BangumiService {
   
   // 内置高可用镜像池
   static const _mirrorHosts = [
+    'https://api.bangumi.lat',            // 新增：bangumi.lat 镜像 API
     'https://api.bgm.tv',                 // 官方
     'https://api.bangumi.lol',            // 社区反代 1
     'https://bgmapi.animes.garden',       // 社区反代 2
@@ -163,7 +164,6 @@ class BangumiService {
         items: items,
       ));
     }
-    // 确保按周一至周日排序
     result.sort((a, b) => a.weekdayId.compareTo(b.weekdayId));
     return result;
   }
@@ -175,6 +175,23 @@ class BangumiService {
       body: {
         "sort": "rank",
         "filter": {"type": [2]} // 2 = 动画
+      },
+    );
+    return (data['data'] as List).map((e) => BangumiSubject.fromJson(e)).toList();
+  }
+
+  // 🔥 新增：按标签和近期时间综合筛选
+  Future<List<BangumiSubject>> fetchByTag(String tag) async {
+    final data = await _request(
+      '/v0/search/subjects?limit=24&offset=0',
+      isPost: true,
+      body: {
+        "keyword": tag, // 根据标签搜索
+        "sort": "rank", // 按评分排序
+        "filter": {
+          "type": [2], // 动画
+          "air_date": [">=2024-01-01"] // 限制为近期的新番
+        }
       },
     );
     return (data['data'] as List).map((e) => BangumiSubject.fromJson(e)).toList();

@@ -13,6 +13,10 @@ class _HomeRecommendPageState extends State<HomeRecommendPage> {
   final _service = BangumiService();
   List<BangumiSubject> _popular = [];
   bool _isLoading = true;
+  
+  // 🔥 新增：标签状态
+  String _selectedTag = '全部';
+  final List<String> _tags = ['全部', '日常', '原创', '校园', '搞笑', '热血', '悬疑'];
 
   @override
   void initState() {
@@ -21,8 +25,14 @@ class _HomeRecommendPageState extends State<HomeRecommendPage> {
   }
 
   Future<void> _loadPopular() async {
+    setState(() => _isLoading = true);
     try {
-      final data = await _service.fetchPopular();
+      List<BangumiSubject> data;
+      if (_selectedTag == '全部') {
+        data = await _service.fetchPopular();
+      } else {
+        data = await _service.fetchByTag(_selectedTag);
+      }
       if (mounted) setState(() { _popular = data; _isLoading = false; });
     } catch (e) {
       if (mounted) setState(() { _isLoading = false; });
@@ -32,8 +42,6 @@ class _HomeRecommendPageState extends State<HomeRecommendPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    
-    if (_isLoading) return const Center(child: CircularProgressIndicator());
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
@@ -49,65 +57,80 @@ class _HomeRecommendPageState extends State<HomeRecommendPage> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Row(
-                children: ['日常', '原创', '校园', '搞笑', '热血', '悬疑'].map((tag) {
-                  return Container(
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primaryContainer, // 主题色同步
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      tag, 
-                      style: TextStyle(color: colorScheme.onPrimaryContainer),
+                children: _tags.map((tag) {
+                  final isSelected = _selectedTag == tag;
+                  return GestureDetector(
+                    onTap: () {
+                      if (_selectedTag != tag) {
+                        setState(() => _selectedTag = tag);
+                        _loadPopular(); // 🔥 点击标签后重新加载
+                      }
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: isSelected ? colorScheme.primary : colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        tag,
+                        style: TextStyle(
+                          color: isSelected ? colorScheme.onPrimary : colorScheme.onPrimaryContainer,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
                     ),
                   );
                 }).toList(),
               ),
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(12),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                childAspectRatio: 0.55,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 16,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final subject = _popular[index];
-                  return GestureDetector(
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => BangumiDetailPage(subjectId: subject.id),
-                      ));
-                    },
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Image.network(subject.imageUrl, fit: BoxFit.cover, width: double.infinity),
+          if (_isLoading)
+            const SliverFillRemaining(child: Center(child: CircularProgressIndicator()))
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(12),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  childAspectRatio: 0.55,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 16,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) {
+                    final subject = _popular[index];
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(
+                          builder: (_) => BangumiDetailPage(subjectId: subject.id),
+                        ));
+                      },
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(subject.imageUrl, fit: BoxFit.cover, width: double.infinity),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          subject.nameCn.isNotEmpty ? subject.nameCn : subject.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13, color: colorScheme.onSurface),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-                childCount: _popular.length,
+                          const SizedBox(height: 6),
+                          Text(
+                            subject.nameCn.isNotEmpty ? subject.nameCn : subject.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, color: colorScheme.onSurface),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                  childCount: _popular.length,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

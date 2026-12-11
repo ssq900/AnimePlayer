@@ -28,6 +28,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
 
   String _fetchStrategy = 'direct';
   bool _useNativePlayer = true;
+  bool _isJsonBased = false; // 🔥 新增：JSON 模式状态
   bool _isSaving = false;
 
   @override
@@ -37,11 +38,11 @@ class _RuleEditPageState extends State<RuleEditPage> {
     _versionCtrl = TextEditingController(text: widget.rule.version);
     _baseUrlCtrl = TextEditingController(text: widget.rule.baseUrl);
     _searchUrlCtrl = TextEditingController(text: widget.rule.searchUrl);
-    _searchListCtrl = TextEditingController(text: widget.rule.searchSelector);
     
-    // 兼容旧版合并的选择器
-    _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : widget.rule.animeLinkSelector);
-    _searchResultCtrl = TextEditingController(text: widget.rule.searchResultSelector);
+    // 兼容读取：优先取 CSS 字段（如果是 JSON 模式的话，值存在这里）
+    _searchListCtrl = TextEditingController(text: widget.rule.searchSelector.isNotEmpty ? widget.rule.searchSelector : widget.rule.searchSelectorCss);
+    _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : widget.rule.animeLinkSelectorCss);
+    _searchResultCtrl = TextEditingController(text: widget.rule.searchResultSelector.isNotEmpty ? widget.rule.searchResultSelector : widget.rule.episodeListSelectorCss);
     
     _chapterRoadsCtrl = TextEditingController(text: widget.rule.chapterRoadsSelector);
     _chapterResultCtrl = TextEditingController(text: widget.rule.chapterResultSelector.isNotEmpty ? widget.rule.chapterResultSelector : widget.rule.episodeListSelector);
@@ -49,6 +50,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
     
     _fetchStrategy = widget.rule.fetchStrategy;
     _useNativePlayer = widget.rule.useNativePlayer;
+    _isJsonBased = widget.rule.isJsonBased; // 初始化
   }
 
   @override
@@ -76,21 +78,26 @@ class _RuleEditPageState extends State<RuleEditPage> {
       version: _versionCtrl.text.trim(),
       baseUrl: _baseUrlCtrl.text.trim(),
       searchUrl: _searchUrlCtrl.text.trim(),
+      
+      // XPath / 通用字段
       searchSelector: _searchListCtrl.text.trim(),
       searchNameSelector: _searchNameCtrl.text.trim(),
       searchResultSelector: _searchResultCtrl.text.trim(),
       chapterRoadsSelector: _chapterRoadsCtrl.text.trim(),
       chapterResultSelector: _chapterResultCtrl.text.trim(),
       episodeLinkSelector: _episodeLinkCtrl.text.trim(),
-      // 保留原有的 CSS/JSON 模式和元数据
+      
       animeLinkSelector: widget.rule.animeLinkSelector,
       episodeListSelector: widget.rule.episodeListSelector,
-      searchSelectorCss: widget.rule.searchSelectorCss,
-      animeLinkSelectorCss: widget.rule.animeLinkSelectorCss,
-      episodeListSelectorCss: widget.rule.episodeListSelectorCss,
+      
+      // 🔥 核心桥接：如果是 JSON 模式，把输入框的值赋给底层 Json 引擎读取的 Css 字段
+      searchSelectorCss: _isJsonBased ? _searchListCtrl.text.trim() : widget.rule.searchSelectorCss,
+      animeLinkSelectorCss: _isJsonBased ? _searchNameCtrl.text.trim() : widget.rule.animeLinkSelectorCss,
+      episodeListSelectorCss: _isJsonBased ? _searchResultCtrl.text.trim() : widget.rule.episodeListSelectorCss,
       episodeLinkSelectorCss: widget.rule.episodeLinkSelectorCss,
+      
       isCssBased: widget.rule.isCssBased,
-      isJsonBased: widget.rule.isJsonBased,
+      isJsonBased: _isJsonBased, // 🔥 保存状态
       fetchStrategy: _fetchStrategy,
       useNativePlayer: _useNativePlayer,
       successCount: widget.rule.successCount,
@@ -110,7 +117,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
     }
   }
 
-  // 🔥 核心方法：唤起可视化抓取页面并回填
+  // 🔥 唤起可视化抓取页面并回填
   Future<void> _pickSelector(TextEditingController targetController) async {
     final baseUrl = _baseUrlCtrl.text.trim();
     if (baseUrl.isEmpty) {
@@ -163,6 +170,14 @@ class _RuleEditPageState extends State<RuleEditPage> {
               value: _useNativePlayer,
               onChanged: (v) => setState(() => _useNativePlayer = v),
             ),
+            // 🔥 核心新增：API / JSON 模式开关
+            SwitchListTile(
+              title: const Text('API / JSON 模式'),
+              subtitle: const Text('如果该源直接返回 JSON 数据，开启此项并使用 JSONPath'),
+              value: _isJsonBased,
+              activeColor: Colors.orange,
+              onChanged: (v) => setState(() => _isJsonBased = v),
+            ),
             const SizedBox(height: 16),
 
             _buildTextField(_nameCtrl, 'Name', 'LMM', required: true),
@@ -188,33 +203,46 @@ class _RuleEditPageState extends State<RuleEditPage> {
             ),
 
             const Divider(height: 32),
-            Text('XPath/CSS 解析规则 (若该源已被自动转换，则以下内容可留空)', style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant)),
+            Text(
+              _isJsonBased 
+                ? 'JSONPath 解析规则 (例如 $.data.list, $.name, $.url)'
+                : 'XPath/CSS 解析规则 (若该源已被自动转换，则以下内容可留空)', 
+              style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+            ),
             const SizedBox(height: 8),
 
-            // 🔥 带有可视化抓取按钮的输入框
+            // 根据模式动态修改提示文字
             _buildTextField(
-              _searchListCtrl, 'SearchList', '//div[1]/div/div/section/div//div',
-              onPick: () => _pickSelector(_searchListCtrl),
+              _searchListCtrl, 
+              _isJsonBased ? 'SearchList (JSONPath)' : 'SearchList (XPath/CSS)', 
+              _isJsonBased ? '$.data.list[*]' : '//div[1]/div/div/section/div//div',
+              onPick: _isJsonBased ? null : () => _pickSelector(_searchListCtrl), // JSON 模式禁用抓取按钮
             ),
             _buildTextField(
-              _searchNameCtrl, 'SearchName', '//div/div[2]/h6/a',
-              onPick: () => _pickSelector(_searchNameCtrl),
+              _searchNameCtrl, 
+              _isJsonBased ? 'SearchName (标题字段名)' : 'SearchName', 
+              _isJsonBased ? 'name' : '//div/div[2]/h6/a',
+              onPick: _isJsonBased ? null : () => _pickSelector(_searchNameCtrl),
             ),
             _buildTextField(
-              _searchResultCtrl, 'SearchResult', '//div/div[2]/h6/a',
-              onPick: () => _pickSelector(_searchResultCtrl),
+              _searchResultCtrl, 
+              _isJsonBased ? 'SearchResult (链接字段名)' : 'SearchResult', 
+              _isJsonBased ? 'url' : '//div/div[2]/h6/a',
+              onPick: _isJsonBased ? null : () => _pickSelector(_searchResultCtrl),
             ),
+            
+            // 剧集解析目前主要走 XPath/CSS，JSON 模式下暂不需要，但保留字段以防需要
             _buildTextField(
               _chapterRoadsCtrl, 'ChapterRoads', '//div[1]/div[2]/div/div[1]/section[2]',
-              onPick: () => _pickSelector(_chapterRoadsCtrl),
+              onPick: _isJsonBased ? null : () => _pickSelector(_chapterRoadsCtrl),
             ),
             _buildTextField(
               _chapterResultCtrl, 'ChapterResult (剧集列表)', '//div[2]/div[2]/div/div/div[2]/div[1]//a',
-              onPick: () => _pickSelector(_chapterResultCtrl),
+              onPick: _isJsonBased ? null : () => _pickSelector(_chapterResultCtrl),
             ),
             _buildTextField(
               _episodeLinkCtrl, '视频播放链接选择器', '//video/@src',
-              onPick: () => _pickSelector(_episodeLinkCtrl),
+              onPick: _isJsonBased ? null : () => _pickSelector(_episodeLinkCtrl),
             ),
           ],
         ),
@@ -237,7 +265,6 @@ class _RuleEditPageState extends State<RuleEditPage> {
           labelText: label,
           hintText: hint,
           border: const OutlineInputBorder(),
-          // 🔥 右侧增加手势图标
           suffixIcon: onPick != null
               ? IconButton(
                   icon: const Icon(Icons.touch_app, color: Colors.blue),

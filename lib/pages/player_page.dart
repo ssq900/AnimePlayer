@@ -7,7 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:android_pip/android_pip.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:file_saver/file_saver.dart';
+import '../services/gallery_export_service.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -392,14 +392,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       final path = await task;
       var gallerySaved = false;
       try {
-        await FileSaver.instance.saveToGallery(
+        gallerySaved = await GalleryExportService().saveVideo(
           name: baseName,
           filePath: path,
-          fileExtension: 'mp4',
-          mimeType: MimeType.mp4Video,
-          album: 'AnimePlayer',
+          extension: 'mp4',
         );
-        gallerySaved = true;
       } catch (galleryError) {
         debugPrint('[PlayerPage] Gallery export failed: $galleryError');
       }

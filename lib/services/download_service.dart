@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nice_downloader/nice_downloader.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:file_saver/file_saver.dart';
 
 class DownloadTaskInfo {
   final String id;
@@ -31,6 +32,7 @@ class DownloadService extends ChangeNotifier {
   // 🔥 使用 DownloadManager
   final DownloadManager _manager = DownloadManager();
   final List<DownloadTaskInfo> tasks = [];
+  final Set<String> _exportedToGallery = {};
 
   Future<void> addDownload(String url, String fileName) async {
     final dir = await getApplicationDocumentsDirectory();
@@ -63,9 +65,32 @@ class DownloadService extends ChangeNotifier {
       info.speed = progress.readableSpeed?.toString() ?? '0 KB/s';
       info.status = progress.status;
       notifyListeners();
+      if (progress.percent >= 100 && !_exportedToGallery.contains(info.id)) {
+        _exportedToGallery.add(info.id);
+        _exportToGallery(info);
+      }
     });
 
     await task.start();
+  }
+
+  Future<void> _exportToGallery(DownloadTaskInfo info) async {
+    try {
+      final file = File(info.savePath);
+      if (!await file.exists() || await file.length() == 0) return;
+      final dot = info.fileName.lastIndexOf('.');
+      final name = dot > 0 ? info.fileName.substring(0, dot) : info.fileName;
+      final extension = dot > 0 ? info.fileName.substring(dot + 1) : 'mp4';
+      await FileSaver.instance.saveToGallery(
+        name: name,
+        filePath: info.savePath,
+        fileExtension: extension,
+        mimeType: extension.toLowerCase() == 'mp4' ? MimeType.mp4 : MimeType.other,
+        album: 'AnimePlayer',
+      );
+    } catch (error) {
+      debugPrint('[DownloadService] Gallery export failed: $error');
+    }
   }
 
   void pauseTask(DownloadTaskInfo info) {

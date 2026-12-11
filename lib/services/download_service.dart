@@ -96,7 +96,7 @@ class DownloadService extends ChangeNotifier {
         name: name,
         filePath: info.savePath,
         fileExtension: extension,
-        mimeType: lowerExtension == 'mp4' ? MimeType.mp4 : MimeType.custom,
+        mimeType: lowerExtension == 'mp4' ? MimeType.mp4Video : MimeType.custom,
         customMimeType: customMime,
         album: 'AnimePlayer',
       );

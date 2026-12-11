@@ -14,6 +14,8 @@ import '../widgets/danmaku_overlay.dart';
 import '../services/danmaku_provider.dart';
 import '../services/download_service.dart';
 import '../services/hls_mp4_service.dart';
+import '../services/offline_cache_service.dart';
+import 'offline_cache_page.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -24,6 +26,7 @@ class PlayerPage extends ConsumerStatefulWidget {
   final String? episodeTitle;
   final AnimeRule? rule;
   final List<EpisodeItem>? episodes;
+  final List<DanmakuItem>? initialDanmakus;
 
   const PlayerPage({
     super.key,
@@ -35,6 +38,7 @@ class PlayerPage extends ConsumerStatefulWidget {
     this.episodeTitle,
     this.rule,
     this.episodes,
+    this.initialDanmakus,
   });
 
   @override
@@ -61,6 +65,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   @override
   void initState() {
     super.initState();
+    _currentDanmakus = widget.initialDanmakus ?? [];
     _initPlayer();
     _startHideControlsTimer();
   }
@@ -111,6 +116,78 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (result != null && result.files.single.path != null) {
       await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
+    }
+  }
+
+  Future<void> _cacheCurrentMedia() async {
+    final state = ref.read(playbackControllerProvider);
+    final url = state.sourceUrl;
+    if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) return;
+    final progress = ValueNotifier<double>(0);
+    final message = ValueNotifier<String>('正在准备离线缓存…');
+    var closed = false;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final cacheTask = OfflineCacheService().cacheMedia(
+      url: url,
+      animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
+      episodeTitle: widget.episodeTitle ?? '未知剧集',
+      headers: state.httpHeaders,
+      danmakus: _currentDanmakus,
+      onProgress: (value, detail) {
+        progress.value = value;
+        message.value = detail;
+      },
+    );
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('保存到离线缓存'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ValueListenableBuilder<double>(
+              valueListenable: progress,
+              builder: (_, value, __) => LinearProgressIndicator(value: value > 0 ? value : null),
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder<String>(
+              valueListenable: message,
+              builder: (_, value, __) => Text(value),
+            ),
+            const SizedBox(height: 8),
+            Text('视频与当前已加载的弹幕将保存在应用私有目录；不会出现在系统相册。', style: Theme.of(ctx).textTheme.bodySmall),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              if (ctx.mounted) Navigator.pop(ctx);
+              closed = true;
+            },
+            child: const Text('后台继续'),
+          ),
+        ],
+      ),
+    );
+    try {
+      final entry = await cacheTask;
+      if (mounted) {
+        if (!closed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('离线缓存完成：${entry.episodeTitle}')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        if (!closed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('离线缓存失败：$error'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      progress.dispose();
+      message.dispose();
     }
   }
 
@@ -542,6 +619,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'capture') _captureCurrentFrame();
                       if (value == 'audio_track') _selectAudioTrack();
                       if (value == 'subtitle_track') _selectSubtitleTrack();
+                      if (value == 'offline_cache') _cacheCurrentMedia();
+                      if (value == 'open_cache') Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineCachePage()));
                       if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
                       if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
@@ -572,6 +651,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
                       const PopupMenuItem(value: 'audio_track', child: Text('切换音轨')),
                       const PopupMenuItem(value: 'subtitle_track', child: Text('切换内嵌字幕轨')),
+                      if (!isLocal) const PopupMenuItem(value: 'offline_cache', child: Text('保存到离线缓存（仅应用内）')),
+                      const PopupMenuItem(value: 'open_cache', child: Text('查看离线缓存')),
                     ],
                   ),
                 ],

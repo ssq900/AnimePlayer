@@ -124,7 +124,7 @@ class HlsMp4Service {
         orElse: () => uri,
       );
       if (variant != uri) {
-        final childResponse = await http.get(variant, headers: _withoutCredentials(headers))
+        final childResponse = await http.get(variant, headers: headers)
             .timeout(const Duration(seconds: 12));
         if (childResponse.statusCode < 200 || childResponse.statusCode >= 300) {
           return _withoutCredentials(headers);

@@ -64,7 +64,7 @@ class PluginManifest {
         }
       }
       if (action.type == 'open_builtin' &&
-          !{'settings', 'schedule', 'downloads', 'offline_cache', 'rules'}.contains(action.value)) {
+          !{'settings', 'schedule', 'downloads', 'offline_cache'}.contains(action.value)) {
         throw const FormatException('未知的内置页面标识');
       }
       actions.add(action);

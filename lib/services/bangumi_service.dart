@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'dandanplay_service.dart';
 
 // ==================== 数据模型 ====================
 class BangumiSubject {
@@ -259,6 +260,60 @@ class BangumiService {
     }
   }
 
+  Future<List<BangumiCalendarDay>> _fetchDandanplayCalendar() async {
+    final data = await DandanplayService().fetchJson('/api/v2/bangumi/shin');
+    final rawItems = (data['bangumiList'] as List?) ?? [];
+    if (rawItems.isEmpty) throw Exception('弹弹play新番列表为空');
+    final grouped = List.generate(7, (_) => <BangumiSubject>[]);
+    for (final raw in rawItems) {
+      if (raw is! Map<String, dynamic>) continue;
+      final id = (raw['animeId'] as num?)?.toInt();
+      if (id == null) continue;
+      final airDay = (raw['airDay'] as num?)?.toInt() ?? 0; // 0=周日, 1=周一
+      final index = airDay == 0 ? 6 : (airDay - 1).clamp(0, 6).toInt();
+      final title = (raw['animeTitle'] ?? '').toString();
+      if (title.isEmpty) continue;
+      grouped[index].add(BangumiSubject(
+        id: id,
+        name: title,
+        nameCn: title,
+        imageUrl: (raw['imageUrl'] ?? '').toString(),
+        score: 0,
+        summary: '',
+        rank: 0,
+        eps: 0,
+        airDate: '每周更新',
+        source: 'dandanplay',
+      ));
+    }
+    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+    return List.generate(7, (i) => BangumiCalendarDay(
+      weekdayId: i + 1, weekdayCn: weekdays[i], items: grouped[i],
+    ));
+  }
+
+  Future<List<BangumiSubject>> _fetchDandanplayPopular() async {
+    final data = await DandanplayService().fetchJson(
+      '/api/v2/trending/all/hot/week',
+      queryParameters: {'limit': '20', 'filterAdultContent': 'true'},
+    );
+    final rawItems = (data['bangumiList'] as List?) ?? [];
+    return rawItems.whereType<Map<String, dynamic>>().map((raw) {
+      return BangumiSubject(
+        id: (raw['animeId'] as num?)?.toInt() ?? 0,
+        name: (raw['animeTitle'] ?? '').toString(),
+        nameCn: (raw['animeTitle'] ?? '').toString(),
+        imageUrl: (raw['imageUrl'] ?? '').toString(),
+        score: (raw['rating'] as num?)?.toDouble() ?? 0,
+        summary: '',
+        rank: (raw['rank'] as num?)?.toInt() ?? 0,
+        eps: (raw['episodeTotal'] as num?)?.toInt() ?? 0,
+        airDate: (raw['startDate'] ?? '').toString(),
+        source: 'dandanplay',
+      );
+    }).where((item) => item.id > 0 && item.name.isNotEmpty).toList();
+  }
+
   Future<List<BangumiCalendarDay>> _fetchBilibiliCalendar() async {
     final uri = Uri.parse(
       'https://api.bilibili.com/pgc/web/timeline/v2?season_type=1&day_before=6&day_after=0',
@@ -399,6 +454,16 @@ class BangumiService {
       return result;
     } catch (bangumiError) {
       try {
+        final fallback = await _fetchDandanplayCalendar();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_calendarCacheKey, jsonEncode(fallback.map((day) => {
+          'weekdayId': day.weekdayId,
+          'weekdayCn': day.weekdayCn,
+          'items': day.items.map(_subjectToCache).toList(),
+        }).toList()));
+        return fallback;
+      } catch (_) {}
+      try {
         final fallback = await _fetchBilibiliCalendar();
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_calendarCacheKey, jsonEncode(fallback.map((day) => {
@@ -449,6 +514,11 @@ class BangumiService {
       return items;
     } catch (bangumiError) {
       try {
+        final items = await _fetchDandanplayPopular();
+        await _saveSubjectsCache(_popularCacheKey, items);
+        return items;
+      } catch (_) {}
+      try {
         final items = await _fetchAniListPopular();
         await _saveSubjectsCache(_popularCacheKey, items);
         return items;
@@ -478,6 +548,23 @@ class BangumiService {
   }
 
   Future<BangumiSubject> fetchSubjectDetail(int id, {String source = 'bangumi'}) async {
+    if (source == 'dandanplay') {
+      final json = await DandanplayService().fetchJson('/api/v2/bangumi/$id');
+      final data = json['bangumi'] as Map<String, dynamic>? ?? {};
+      return BangumiSubject(
+        id: id,
+        name: (data['animeTitle'] ?? '').toString(),
+        nameCn: (data['animeTitle'] ?? '').toString(),
+        imageUrl: (data['imageUrl'] ?? '').toString(),
+        score: (data['rating'] as num?)?.toDouble() ?? 0,
+        summary: (data['intro'] ?? '').toString(),
+        rank: 0,
+        eps: (data['episodeCount'] as num?)?.toInt() ?? 0,
+        airDate: (data['startDate'] ?? '').toString(),
+        staff: '',
+        source: 'dandanplay',
+      );
+    }
     if (source == 'bilibili') {
       final response = await http.get(
         Uri.parse('https://api.bilibili.com/pgc/view/web/season?season_id=$id'),

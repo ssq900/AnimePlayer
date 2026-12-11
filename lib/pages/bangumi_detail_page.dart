@@ -8,7 +8,8 @@ import 'player_page.dart';
 
 class BangumiDetailPage extends StatefulWidget {
   final int subjectId;
-  const BangumiDetailPage({super.key, required this.subjectId});
+  final String subjectSource;
+  const BangumiDetailPage({super.key, required this.subjectId, this.subjectSource = 'bangumi'});
 
   @override
   State<BangumiDetailPage> createState() => _BangumiDetailPageState();
@@ -44,7 +45,7 @@ class _BangumiDetailPageState extends State<BangumiDetailPage> {
       _error = null;
     });
     try {
-      final data = await _bgmService.fetchSubjectDetail(widget.subjectId);
+      final data = await _bgmService.fetchSubjectDetail(widget.subjectId, source: widget.subjectSource);
       final rules = await _storage.loadRules();
       if (mounted) {
         setState(() {

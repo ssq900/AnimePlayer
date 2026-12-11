@@ -547,7 +547,27 @@ class BangumiService {
     return (data['data'] as List).map((e) => BangumiSubject.fromJson(e)).toList();
   }
 
+  Future<BangumiSubject?> _fetchAniListDetail(int id) async {
+    const query = r'''
+      query ($id: Int!) {
+        Media(id: $id, type: ANIME) {
+          id title { romaji english native }
+          coverImage { large } averageScore popularity description(asHtml: false)
+          episodes startDate { year month day }
+        }
+      }
+    ''';
+    final data = await _aniListQuery(query, {'id': id});
+    final media = data['Media'];
+    return media is Map<String, dynamic> ? _fromAniListMedia(media) : null;
+  }
+
   Future<BangumiSubject> fetchSubjectDetail(int id, {String source = 'bangumi'}) async {
+    if (source == 'anilist') {
+      final subject = await _fetchAniListDetail(id);
+      if (subject != null) return subject;
+      throw Exception('AniList 未找到番剧详情');
+    }
     if (source == 'dandanplay') {
       final json = await DandanplayService().fetchJson('/api/v2/bangumi/$id');
       final data = json['bangumi'] as Map<String, dynamic>? ?? {};
@@ -594,18 +614,8 @@ class BangumiService {
       return BangumiSubject.fromJson(data);
     } catch (bangumiError) {
       try {
-        const query = r'''
-          query ($id: Int!) {
-            Media(id: $id, type: ANIME) {
-              id title { romaji english native }
-              coverImage { large } averageScore popularity description(asHtml: false)
-              episodes startDate { year month day }
-            }
-          }
-        ''';
-        final data = await _aniListQuery(query, {'id': id});
-        final media = data['Media'];
-        if (media is Map<String, dynamic>) return _fromAniListMedia(media);
+        final subject = await _fetchAniListDetail(id);
+        if (subject != null) return subject;
       } catch (_) {}
       throw Exception('无法获取番剧详情：$bangumiError');
     }

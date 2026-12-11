@@ -34,7 +34,10 @@ dependencies:
   
   # ==================== 播放器与手势控制 ====================
   # 🔥 解除锁死
-  video_player: 2.9.5           
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  video_player: 2.9.5 # retained temporarily for migration compatibility           
   screen_brightness: ^2.0.0     
   volume_controller: ^3.3.0     
   share_plus: ^10.1.1           

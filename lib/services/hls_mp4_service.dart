@@ -52,6 +52,54 @@ class HlsMp4Service {
         '-c copy -movflags +faststart -y ${_quote(output)}';
 
     final completed = Completer<String>();
+    var fallbackAttempted = false;
+
+    Future<void> startCompatibilityTranscode() async {
+      fallbackAttempted = true;
+      onProgress?.call(0.02, '源编码无法直接封装，正在尝试兼容性转码…');
+      final partial = File(output);
+      if (await partial.exists()) await partial.delete();
+      final transcodeCommand = headerArgs + '-i ' + _quote(url) +
+          ' -map 0:v? -map 0:a? -c:v mpeg4 -q:v 4 -pix_fmt yuv420p ' +
+          '-c:a aac -b:a 128k -movflags +faststart -y ' + _quote(output);
+      final fallbackSession = await FFmpegKit.executeAsync(
+        transcodeCommand,
+        (fallback) async {
+          final code = await fallback.getReturnCode();
+          if (_cancelRequested || ReturnCode.isCancel(code)) {
+            if (!completed.isCompleted) {
+              completed.completeError(StateError('下载已取消'));
+            }
+            return;
+          }
+          final file = File(output);
+          if (ReturnCode.isSuccess(code) &&
+              await file.exists() &&
+              await file.length() > 0) {
+            onProgress?.call(1, '兼容性转码完成');
+            if (!completed.isCompleted) completed.complete(output);
+            return;
+          }
+          final logs = await fallback.getOutput() ?? '';
+          final detail = logs.isEmpty
+              ? '源视频可能使用 DRM 加密或不受支持的编码'
+              : logs.substring(logs.length > 1200 ? logs.length - 1200 : 0);
+          if (!completed.isCompleted) {
+            completed.completeError(StateError('M3U8 兼容性转码失败：' + detail));
+          }
+        },
+        null,
+        (statistics) {
+          final elapsed = statistics.getTime() / 1000.0;
+          final fraction = totalSeconds > 0
+              ? (elapsed / totalSeconds).clamp(0.0, 0.99).toDouble()
+              : 0.0;
+          onProgress?.call(fraction, '正在转码：' + elapsed.toStringAsFixed(0) + ' 秒');
+        },
+      );
+      _activeSessionId = await fallbackSession.getSessionId();
+    }
+
     final session = await FFmpegKit.executeAsync(
       command,
       (session) async {
@@ -68,23 +116,27 @@ class HlsMp4Service {
           } else if (!completed.isCompleted) {
             completed.completeError(StateError('转换结束但 MP4 文件为空'));
           }
+        } else if (!fallbackAttempted) {
+          await startCompatibilityTranscode();
         } else {
           final logs = await session.getOutput() ?? '';
           if (!completed.isCompleted) {
             completed.completeError(StateError(
-              'M3U8 转 MP4 失败：${logs.isEmpty ? '媒体流可能受 DRM 保护或编码不兼容' : logs.substring(logs.length > 1200 ? logs.length - 1200 : 0)}',
+              'M3U8 转 MP4 失败：' +
+                  (logs.isEmpty
+                      ? '媒体流可能受 DRM 保护或编码不兼容'
+                      : logs.substring(logs.length > 1200 ? logs.length - 1200 : 0)),
             ));
           }
         }
       },
       null,
       (statistics) {
-        final elapsedMs = statistics.getTime();
-        final elapsed = elapsedMs / 1000.0;
+        final elapsed = statistics.getTime() / 1000.0;
         final fraction = totalSeconds > 0
             ? (elapsed / totalSeconds).clamp(0.0, 0.99).toDouble()
             : 0.0;
-        onProgress?.call(fraction, '已处理 ${elapsed.toStringAsFixed(0)} 秒');
+        onProgress?.call(fraction, '正在封装：' + elapsed.toStringAsFixed(0) + ' 秒');
       },
     );
     _activeSessionId = await session.getSessionId();

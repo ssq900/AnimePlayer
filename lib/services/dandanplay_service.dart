@@ -89,10 +89,17 @@ class DandanplayService {
       'withRelated': 'true',
       'chConvert': '1',
     });
-    final commentResponse = await http.get(
-      commentUri,
-      headers: _signedHeaders(appId, secret, commentPath),
-    ).timeout(const Duration(seconds: 20),);
+    final client = http.Client();
+    late http.Response commentResponse;
+    try {
+      final request = http.Request('GET', commentUri)
+        ..headers.addAll(_signedHeaders(appId, secret, commentPath))
+        ..followRedirects = false;
+      final streamed = await client.send(request).timeout(const Duration(seconds: 20));
+      commentResponse = await http.Response.fromStream(streamed);
+    } finally {
+      client.close();
+    }
     http.Response finalResponse = commentResponse;
     if (commentResponse.statusCode == 302) {
       final location = commentResponse.headers['location'];

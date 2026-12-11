@@ -125,7 +125,8 @@ class _BangumiDetailPageState extends State<BangumiDetailPage> {
         setState(() => _resolvingEpisodeUrl = null);
         Navigator.push(context, MaterialPageRoute(
           builder: (_) => PlayerPage(
-            videoUrl: finalUrl,
+            videoUrl: finalUrl.url,
+            httpHeaders: finalUrl.headers,
             animeTitle: _subject?.nameCn ?? _subject?.name ?? '',
             episodeTitle: ep.title,
             rule: rule,

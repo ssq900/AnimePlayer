@@ -39,6 +39,22 @@ class DandanplayService {
     };
   }
 
+  Future<http.Response> _getApiResponse(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', uri)
+        ..headers.addAll(headers)
+        ..followRedirects = false;
+      final streamed = await client.send(request).timeout(const Duration(seconds: 15));
+      return await http.Response.fromStream(streamed);
+    } finally {
+      client.close();
+    }
+  }
+
   Future<Map<String, dynamic>> fetchJson(
     String path, {
     Map<String, String> queryParameters = const {},
@@ -48,10 +64,10 @@ class DandanplayService {
       throw StateError('请先在弹幕设置中配置弹弹play AppId / AppSecret');
     }
     final uri = Uri.parse('$_base$path').replace(queryParameters: queryParameters);
-    final response = await http.get(
+    final response = await _getApiResponse(
       uri,
-      headers: _signedHeaders(appId, secret, path),
-    ).timeout(const Duration(seconds: 12));
+      _signedHeaders(appId, secret, path),
+    );
     if (response.statusCode != 200) {
       throw Exception('弹弹play HTTP ${response.statusCode}');
     }
@@ -77,10 +93,10 @@ class DandanplayService {
       'episode': episodeNumber.toString(),
       'v2': 'true',
     });
-    final searchResponse = await http.get(
+    final searchResponse = await _getApiResponse(
       searchUri,
-      headers: _signedHeaders(appId, secret, searchPath),
-    ).timeout(const Duration(seconds: 12));
+      _signedHeaders(appId, secret, searchPath),
+    );
     if (searchResponse.statusCode != 200) {
       throw Exception('弹弹play搜索失败：HTTP ${searchResponse.statusCode}');
     }

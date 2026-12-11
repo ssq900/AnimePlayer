@@ -136,48 +136,119 @@ class HlsMp4Service {
     if (id != null) await FFmpegKit.cancel(id);
   }
 
-  /// FFmpeg applies input headers to child playlists, keys and segments too.
-  /// Never forward credentials if any referenced HLS resource is cross-origin.
-  Future<Map<String, String>> _headersSafeForPlaylist(
-    Uri uri,
+  /// Returns request headers safe to pass to a media engine.
+  /// Cookie/Authorization are stripped when a redirect or HLS child resource
+  /// crosses origin, or when origin safety cannot be established.
+  Future<Map<String, String>> safeHeadersForPlayback(
+    String mediaUrl,
     Map<String, String> headers,
   ) async {
-    final credentials = headers.entries.where((entry) =>
-        entry.key.toLowerCase() == 'cookie' ||
-        entry.key.toLowerCase() == 'authorization').toList();
-    if (credentials.isEmpty) return headers;
-
+    final uri = Uri.tryParse(mediaUrl);
+    if (uri == null || headers.isEmpty) return headers;
+    final hasCredentials = headers.keys.any((key) =>
+        key.toLowerCase() == 'cookie' ||
+        key.toLowerCase() == 'authorization');
+    if (!hasCredentials) return headers;
+    if (uri.path.toLowerCase().endsWith('.m3u8')) {
+      return _headersSafeForPlaylist(uri, headers);
+    }
     try {
-      final response = await http.get(uri, headers: headers)
-          .timeout(const Duration(seconds: 12));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return _withoutCredentials(headers);
-      }
-      final referenced = _referencedUris(uri, response.body);
-      for (final child in referenced) {
-        if (!_sameOrigin(uri, child)) return _withoutCredentials(headers);
-      }
-      final variant = referenced.firstWhere(
-        (child) => child.path.toLowerCase().endsWith('.m3u8') && child != uri,
-        orElse: () => uri,
+      final result = await _requestFollowingSafeRedirects(
+        uri,
+        headers,
+        method: 'HEAD',
       );
-      if (variant != uri) {
-        final childResponse = await http.get(variant, headers: headers)
-            .timeout(const Duration(seconds: 12));
-        if (childResponse.statusCode < 200 || childResponse.statusCode >= 300) {
-          return _withoutCredentials(headers);
-        }
-        for (final child in _referencedUris(variant, childResponse.body)) {
-          if (!_sameOrigin(uri, child)) return _withoutCredentials(headers);
-        }
-      }
-      return headers;
+      return result.$3;
     } catch (_) {
-      // If origin safety cannot be established, fail closed for credentials.
       return _withoutCredentials(headers);
     }
   }
 
+  /// FFmpeg and libmpv may send input headers to child playlists, keys and
+  /// segments. Only preserve credentials if all referenced resources are
+  /// same-origin with the effective playlist URL.
+  Future<Map<String, String>> _headersSafeForPlaylist(
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    final hasCredentials = headers.keys.any((key) =>
+        key.toLowerCase() == 'cookie' ||
+        key.toLowerCase() == 'authorization');
+    if (!hasCredentials) return headers;
+
+    try {
+      final result = await _requestFollowingSafeRedirects(uri, headers);
+      final effectiveUri = result.$1;
+      final response = result.$2;
+      final effectiveHeaders = result.$3;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return _withoutCredentials(effectiveHeaders);
+      }
+      final referenced = _referencedUris(effectiveUri, response.body);
+      for (final child in referenced) {
+        if (!_sameOrigin(effectiveUri, child)) {
+          return _withoutCredentials(effectiveHeaders);
+        }
+      }
+      final variant = referenced.firstWhere(
+        (child) => child.path.toLowerCase().endsWith('.m3u8') && child != effectiveUri,
+        orElse: () => effectiveUri,
+      );
+      if (variant != effectiveUri) {
+        final childResult = await _requestFollowingSafeRedirects(variant, effectiveHeaders);
+        if (!_sameOrigin(effectiveUri, childResult.$1) ||
+            childResult.$2.statusCode < 200 ||
+            childResult.$2.statusCode >= 300) {
+          return _withoutCredentials(effectiveHeaders);
+        }
+        for (final child in _referencedUris(childResult.$1, childResult.$2.body)) {
+          if (!_sameOrigin(effectiveUri, child)) {
+            return _withoutCredentials(effectiveHeaders);
+          }
+        }
+      }
+      return effectiveHeaders;
+    } catch (_) {
+      return _withoutCredentials(headers);
+    }
+  }
+
+  Future<(Uri, http.Response, Map<String, String>)> _requestFollowingSafeRedirects(
+    Uri uri,
+    Map<String, String> headers, {
+    String method = 'GET',
+  }) async {
+    var current = uri;
+    var safeHeaders = Map<String, String>.from(headers);
+    for (var redirects = 0; redirects <= 5; redirects++) {
+      final client = http.Client();
+      late http.Response response;
+      try {
+        final request = http.Request(method, current)
+          ..headers.addAll(safeHeaders)
+          ..followRedirects = false;
+        final streamed = await client.send(request)
+            .timeout(const Duration(seconds: 8));
+        response = await http.Response.fromStream(streamed);
+      } finally {
+        client.close();
+      }
+
+      if (response.statusCode < 300 || response.statusCode >= 400) {
+        return (current, response, safeHeaders);
+      }
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        return (current, response, safeHeaders);
+      }
+      final next = current.resolve(location);
+      if (!_sameOrigin(current, next)) {
+        safeHeaders = _withoutCredentials(safeHeaders);
+      }
+      current = next;
+    }
+    throw StateError('媒体地址重定向次数过多');
+  }
   Map<String, String> _withoutCredentials(Map<String, String> headers) =>
       Map.fromEntries(headers.entries.where((entry) =>
           entry.key.toLowerCase() != 'cookie' &&

@@ -69,7 +69,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     super.initState();
     _currentDanmakus = widget.initialDanmakus ?? [];
     _initPlayer();
-    if (_currentDanmakus.isEmpty) _loadRemoteDanmaku();
+    final initialUrl = widget.videoUrl ?? widget.episodeUrl ?? '';
+    if (_currentDanmakus.isEmpty &&
+        (initialUrl.startsWith('http://') || initialUrl.startsWith('https://'))) {
+      _loadRemoteDanmaku();
+    }
     _startHideControlsTimer();
   }
 

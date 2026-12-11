@@ -154,6 +154,9 @@ class HlsMp4Service {
         headers,
         method: 'HEAD',
       );
+      if (result.$2.statusCode < 200 || result.$2.statusCode >= 400) {
+        return _withoutCredentials(result.$3);
+      }
       return result.$3;
     } catch (_) {
       return _withoutCredentials(headers);

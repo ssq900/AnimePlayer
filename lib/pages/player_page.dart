@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:android_pip/android_pip.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -105,6 +107,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (result != null && result.files.single.path != null) {
       await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
+    }
+  }
+
+  Future<void> _enterPictureInPicture() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await AndroidPIP().enterPipMode();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法进入画中画：$e')),
+        );
+      }
     }
   }
 
@@ -432,6 +447,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'pick_sub') _pickLocalSubtitle();
                       if (value == 'toggle_decoder') _toggleDecoder();
                       if (value == 'download') _downloadCurrentMedia();
+                      if (value == 'pip') _enterPictureInPicture();
                     },
                     itemBuilder: (context) => [
                       if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
@@ -442,6 +458,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       ),
                       // 🔥 菜单项：下载视频
                       if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
+                      if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
                     ],
                   ),
                 ],

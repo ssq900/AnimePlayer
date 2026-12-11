@@ -145,12 +145,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   Future<void> _cacheCurrentMedia() async {
-    if (_isLoadingDanmaku) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('正在匹配弹幕，请稍后再保存离线缓存')),
-      );
-      return;
-    }
     final state = ref.read(playbackControllerProvider);
     final url = state.sourceUrl;
     if (url.isEmpty || (!url.startsWith('http://') && !url.startsWith('https://'))) return;

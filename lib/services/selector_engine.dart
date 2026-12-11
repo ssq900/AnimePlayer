@@ -11,6 +11,7 @@ import '../models/rule.dart';
 import '../utils/json_path_util.dart';
 import '../core/errors/app_failure.dart'; // 🔥 引入结构化异常
 import 'media_resolver.dart';
+import 'media_sniffer.dart' show ResolvedMedia;
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {

@@ -2,16 +2,21 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/storage_service.dart';
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
 import '../../services/subtitle_service.dart';
 
 enum GestureMode { brightness, volume, seek }
+enum PlaybackStatus { idle, loading, ready, failed }
 
 class PlaybackState {
   final VideoPlayerController? controller;
   final bool isInitialized;
+  final PlaybackStatus status;
+  final String? errorMessage;
+  final Map<String, String> httpHeaders;
   final Duration position;
   final Duration duration;
   final bool isPlaying;
@@ -23,10 +28,15 @@ class PlaybackState {
   final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
+  final bool loopEnabled;
+  final int subtitleOffsetMs;
 
   const PlaybackState({
     this.controller,
     this.isInitialized = false,
+    this.status = PlaybackStatus.idle,
+    this.errorMessage,
+    this.httpHeaders = const <String, String>{},
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.isPlaying = false,
@@ -37,11 +47,18 @@ class PlaybackState {
     this.useSoftwareDecoder = false,
     this.subtitles = const [],
     this.activeSubtitleText,
+    this.loopEnabled = false,
+    this.subtitleOffsetMs = 0,
   });
 
   PlaybackState copyWith({
     VideoPlayerController? controller,
     bool? isInitialized,
+    PlaybackStatus? status,
+    String? errorMessage,
+    bool clearError = false,
+    bool? clearController,
+    Map<String, String>? httpHeaders,
     Duration? position,
     Duration? duration,
     bool? isPlaying,
@@ -52,10 +69,15 @@ class PlaybackState {
     bool? useSoftwareDecoder,
     List<SubtitleItem>? subtitles,
     String? activeSubtitleText,
+    bool? loopEnabled,
+    int? subtitleOffsetMs,
   }) {
     return PlaybackState(
-      controller: controller ?? this.controller,
+      controller: clearController == true ? null : (controller ?? this.controller),
       isInitialized: isInitialized ?? this.isInitialized,
+      status: status ?? this.status,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      httpHeaders: httpHeaders ?? this.httpHeaders,
       position: position ?? this.position,
       duration: duration ?? this.duration,
       isPlaying: isPlaying ?? this.isPlaying,
@@ -66,6 +88,8 @@ class PlaybackState {
       useSoftwareDecoder: useSoftwareDecoder ?? this.useSoftwareDecoder,
       subtitles: subtitles ?? this.subtitles,
       activeSubtitleText: activeSubtitleText ?? this.activeSubtitleText,
+      loopEnabled: loopEnabled ?? this.loopEnabled,
+      subtitleOffsetMs: subtitleOffsetMs ?? this.subtitleOffsetMs,
     );
   }
 }
@@ -75,6 +99,8 @@ final playbackControllerProvider = NotifierProvider<PlaybackController, Playback
 class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
   Timer? _saveTimer;
+  int _initializationGeneration = 0;
+  bool _loopSeekPending = false;
 
   String _currentUrl = '';
   String _animeTitle = '';
@@ -96,38 +122,86 @@ class PlaybackController extends Notifier<PlaybackState> {
     String episodeTitle = '未知剧集',
     String ruleId = '',
     bool useSoftwareDecoder = false,
+    Map<String, String>? httpHeaders,
   }) async {
+    final generation = ++_initializationGeneration;
     _currentUrl = url;
     _animeTitle = animeTitle;
     _episodeTitle = episodeTitle;
     _ruleId = ruleId;
 
-    state.controller?.dispose();
+    final previousController = state.controller;
+    state = state.copyWith(
+      clearController: true,
+      isInitialized: false,
+      status: PlaybackStatus.loading,
+      clearError: true,
+      httpHeaders: httpHeaders ?? const <String, String>{},
+      isPlaying: false,
+      useSoftwareDecoder: useSoftwareDecoder,
+    );
+    await previousController?.dispose();
+    if (generation != _initializationGeneration) return;
 
     final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
     final options = VideoPlayerOptions(mixWithOthers: true);
-
     final controller = isLocal
         ? VideoPlayerController.file(File(url), videoPlayerOptions: options)
-        : VideoPlayerController.networkUrl(Uri.parse(url), videoPlayerOptions: options);
+        : VideoPlayerController.networkUrl(
+            Uri.parse(url),
+            httpHeaders: httpHeaders ?? const <String, String>{},
+            videoPlayerOptions: options,
+          );
 
-    state = state.copyWith(controller: controller, isInitialized: false, useSoftwareDecoder: useSoftwareDecoder);
-    await controller.initialize();
+    state = state.copyWith(controller: controller);
+    try {
+      await controller.initialize();
+      if (generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
 
-    if (!isLocal) {
-      final record = await _storage.getPlaybackRecord(url);
-      if (record != null && record.progress > 0) {
-        await controller.seekTo(Duration(milliseconds: record.progress));
+      if (!isLocal) {
+        final record = await _storage.getPlaybackRecord(url);
+        if (generation != _initializationGeneration) {
+          await controller.dispose();
+          return;
+        }
+        if (record != null && record.progress > 0) {
+          await controller.seekTo(Duration(milliseconds: record.progress));
+        }
+      }
+
+      if (generation != _initializationGeneration) {
+        await controller.dispose();
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final defaultSpeed = prefs.getDouble('default_playback_speed') ?? 1.0;
+      await controller.setPlaybackSpeed(defaultSpeed.clamp(0.25, 3.0));
+      controller.addListener(_onTick);
+      state = state.copyWith(
+        playbackSpeed: defaultSpeed,
+        isInitialized: true,
+        status: PlaybackStatus.ready,
+        duration: controller.value.duration,
+      );
+      await controller.play();
+      if (generation == _initializationGeneration) {
+        state = state.copyWith(isPlaying: true);
+      }
+    } catch (e) {
+      await controller.dispose();
+      if (generation == _initializationGeneration) {
+        state = state.copyWith(
+          clearController: true,
+          isInitialized: false,
+          status: PlaybackStatus.failed,
+          errorMessage: e.toString(),
+          isPlaying: false,
+        );
       }
     }
-
-    controller.addListener(_onTick);
-    state = state.copyWith(
-      isInitialized: true,
-      duration: controller.value.duration,
-    );
-    await controller.play();
-    state = state.copyWith(isPlaying: true);
   }
 
   Future<void> loadSubtitle(String filePath) async {
@@ -140,10 +214,19 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (c == null) return;
 
     final pos = c.value.position;
+    final subtitlePosition = pos + Duration(milliseconds: state.subtitleOffsetMs);
+
+    if (state.loopEnabled &&
+        c.value.duration > Duration.zero &&
+        pos >= c.value.duration - const Duration(milliseconds: 350) &&
+        !_loopSeekPending) {
+      _loopSeekPending = true;
+      c.seekTo(Duration.zero).whenComplete(() => _loopSeekPending = false);
+    }
 
     String? activeText;
     for (final sub in state.subtitles) {
-      if (pos >= sub.start && pos <= sub.end) {
+      if (subtitlePosition >= sub.start && subtitlePosition <= sub.end) {
         activeText = sub.text;
         break;
       }
@@ -179,6 +262,21 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
 
     await _storage.upsertPlaybackRecord(record);
+  }
+
+  void toggleLoop() {
+    state = state.copyWith(loopEnabled: !state.loopEnabled);
+  }
+
+  void setSubtitleOffset(int milliseconds) {
+    state = state.copyWith(subtitleOffsetMs: milliseconds.clamp(-10000, 10000).toInt());
+    _onTick();
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    final safeSpeed = speed.clamp(0.25, 3.0);
+    await state.controller?.setPlaybackSpeed(safeSpeed);
+    state = state.copyWith(playbackSpeed: safeSpeed);
   }
 
   void updateGestureMode(GestureMode mode) => state = state.copyWith(gestureMode: mode);

@@ -3,11 +3,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'exceptions.dart';
 
+class ResolvedMedia {
+  final String url;
+  final Map<String, String> headers;
+
+  const ResolvedMedia({required this.url, this.headers = const {}});
+}
+
 class MediaSniffer {
   static final _videoRegex = RegExp(r'\.(m3u8|mp4|flv|avi|mkv)(\?|$)', caseSensitive: false);
 
-  Future<String> sniffMediaUrl(String pageUrl, {Duration timeout = const Duration(seconds: 25)}) async {
-    final completer = Completer<String>();
+  Future<ResolvedMedia> sniffMediaUrl(String pageUrl, {Duration timeout = const Duration(seconds: 25)}) async {
+    final completer = Completer<ResolvedMedia>();
     HeadlessInAppWebView? webView;
     bool isDisposed = false;
 
@@ -27,49 +34,38 @@ class MediaSniffer {
           useShouldInterceptRequest: true,
           userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
         ),
-        onWebViewCreated: (controller) {
-          controller.addJavaScriptHandler(
-            handlerName: 'interceptUrl',
-            callback: (args) {
-              final url = args[0].toString();
-              if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
-                debugPrint('[MediaSniffer] 🎯 捕获到媒体流，立即销毁 WebView: $url');
-                completer.complete(url);
-                safeDispose(); // 🔥 抓到瞬间就杀
-              }
-              return null;
-            },
-          );
-        },
         shouldInterceptRequest: (controller, request) async {
           final url = request.url.toString();
           if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
             debugPrint('[MediaSniffer] 🎯 网络拦截到媒体流，立即销毁 WebView: $url');
-            completer.complete(url);
+            final headers = <String, String>{};
+            final mediaUri = Uri.tryParse(url);
+            final pageUri = Uri.tryParse(pageUrl);
+            final sameOrigin = mediaUri != null &&
+                pageUri != null &&
+                mediaUri.scheme == pageUri.scheme &&
+                mediaUri.host == pageUri.host &&
+                mediaUri.port == pageUri.port;
+            const forwardedHeaders = {
+              'user-agent', 'referer', 'origin',
+              'cookie', 'authorization', 'accept', 'accept-language',
+            };
+            request.headers?.forEach((key, value) {
+              final lowerKey = key.toLowerCase();
+              final isCredential = lowerKey == 'cookie' || lowerKey == 'authorization';
+              if (forwardedHeaders.contains(lowerKey) &&
+                  (!isCredential || sameOrigin) &&
+                  value.isNotEmpty) {
+                headers[key] = value;
+              }
+            });
+            headers.putIfAbsent('User-Agent', () =>
+                'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
+            headers.putIfAbsent('Referer', () => pageUrl);
+            completer.complete(ResolvedMedia(url: url, headers: headers));
             safeDispose(); // 🔥 抓到瞬间就杀
           }
           return null;
-        },
-        onLoadStop: (controller, url) async {
-          // 注入劫持脚本
-          const jsCode = """
-            (function() {
-              var originalFetch = window.fetch;
-              window.fetch = function() {
-                var url = arguments[0];
-                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
-                return originalFetch.apply(this, arguments);
-              };
-              var originalOpen = XMLHttpRequest.prototype.open;
-              XMLHttpRequest.prototype.open = function(method, url) {
-                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
-                return originalOpen.apply(this, arguments);
-              };
-            })();
-          """;
-          try {
-            await controller.evaluateJavascript(source: jsCode);
-          } catch (e) {}
         },
       );
 

@@ -4,6 +4,8 @@ import 'pages/main_layout.dart';
 import 'services/notification_service.dart';
 import 'services/storage_service.dart';
 import 'providers/app_settings_provider.dart'; // 🔥 引入全局设置
+import 'package:shared_preferences/shared_preferences.dart';
+import 'pages/onboarding_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -53,7 +55,36 @@ class AnimeApp extends ConsumerWidget {
         useMaterial3: true,
       ),
       
-      home: const MainLayout(),
+      home: const AppEntry(),
+      routes: {'/home': (_) => const MainLayout()},
+    );
+  }
+}
+
+class AppEntry extends StatefulWidget {
+  const AppEntry({super.key});
+  @override
+  State<AppEntry> createState() => _AppEntryState();
+}
+
+class _AppEntryState extends State<AppEntry> {
+  late final Future<bool> _completed = _readCompleted();
+
+  Future<bool> _readCompleted() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool('onboarding_completed') ?? false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: _completed,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        return snapshot.data == true ? const MainLayout() : const OnboardingPage();
+      },
     );
   }
 }

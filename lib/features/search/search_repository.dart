@@ -45,17 +45,17 @@ class SearchRepository {
         SearchResultWithFailure result;
         try {
           final list = await _engine.search(rule, keyword).timeout(const Duration(seconds: 15));
-          _updateRuleHealth(rule, success: true);
+          await _updateRuleHealth(rule, success: true);
           result = SearchResultWithFailure(list, rule.name);
         } on TimeoutException {
-          _updateRuleHealth(rule, success: false, errorMsg: '搜索超时');
+          await _updateRuleHealth(rule, success: false, errorMsg: '搜索超时');
           result = SearchResultWithFailure([], rule.name, NetworkFailure('搜索超时'));
         } on AppException catch (e) {
-          _updateRuleHealth(rule, success: false, errorMsg: e.message);
+          await _updateRuleHealth(rule, success: false, errorMsg: e.message);
           result = SearchResultWithFailure([], rule.name, SourceUnavailableFailure(e.message));
         } catch (e) {
           final msg = e.toString();
-          _updateRuleHealth(rule, success: false, errorMsg: msg);
+          await _updateRuleHealth(rule, success: false, errorMsg: msg);
           if (msg.contains('验证') || msg.contains('403')) {
             result = SearchResultWithFailure([], rule.name, ChallengeFailure());
           } else if (msg.contains('解析') || msg.contains('XPath') || msg.contains('CSS')) {
@@ -77,23 +77,13 @@ class SearchRepository {
     yield* controller.stream;
   }
 
-  // 异步更新本地规则的健康度状态
-  void _updateRuleHealth(AnimeRule rule, {required bool success, String? errorMsg}) {
-    if (success) {
-      final newRule = rule.copyWith(
-        successCount: rule.successCount + 1,
-        lastSuccessTime: DateTime.now().millisecondsSinceEpoch,
-        failCount: 0,
-        lastFailureReason: '',
-      );
-      _storage.upsertRule(newRule);
-    } else {
-      final newRule = rule.copyWith(
-        failCount: rule.failCount + 1,
-        lastFailureReason: errorMsg ?? '未知错误',
-      );
-      _storage.upsertRule(newRule);
-    }
+  // Health updates are applied to the latest persisted record, never the stale search snapshot.
+  Future<void> _updateRuleHealth(AnimeRule rule, {required bool success, String? errorMsg}) async {
+    await _storage.updateRuleHealth(
+      rule.id,
+      success: success,
+      errorMsg: errorMsg,
+    );
   }
 }
 

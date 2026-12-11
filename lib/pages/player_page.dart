@@ -1,16 +1,21 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:android_pip/android_pip.dart';
+import 'package:share_plus/share_plus.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../services/danmaku_provider.dart';
-import '../services/download_service.dart'; // 🔥 引入下载服务
+import '../services/download_service.dart';
+import '../services/hls_mp4_service.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
+  final Map<String, String>? httpHeaders;
   final String? episodeUrl;
   final String? title;
   final String? animeTitle;
@@ -21,6 +26,7 @@ class PlayerPage extends ConsumerStatefulWidget {
   const PlayerPage({
     super.key,
     this.videoUrl,
+    this.httpHeaders,
     this.episodeUrl,
     this.title,
     this.animeTitle,
@@ -35,7 +41,7 @@ class PlayerPage extends ConsumerStatefulWidget {
 
 class _PlayerPageState extends ConsumerState<PlayerPage> {
   List<DanmakuItem> _currentDanmakus = [];
-  bool _isLoadingDanmaku = true;
+  bool _isLoadingDanmaku = false;
 
   bool _showControls = true;
   Timer? _hideControlsTimer;
@@ -43,6 +49,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   double _brightness = 1.0;
   double _volume = 0.5;
   double _seekPosition = 0.0;
+  double _subtitleFontSize = 18.0;
   String _activeGesture = '';
   bool _isGestureActive = false;
   double _gestureStartX = 0;
@@ -53,7 +60,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   void initState() {
     super.initState();
     _initPlayer();
-    _loadDanmaku();
     _startHideControlsTimer();
   }
 
@@ -68,25 +74,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
           episodeTitle: widget.episodeTitle ?? '未知剧集',
           ruleId: widget.rule?.id ?? '',
+          httpHeaders: widget.httpHeaders,
         );
       }
     });
   }
 
-  Future<void> _loadDanmaku() async {
-    await Future.delayed(const Duration(seconds: 1));
-    if (mounted) {
-      setState(() {
-        _currentDanmakus = List.generate(200, (index) => DanmakuItem(
-          time: index * 0.5,
-          text: '测试弹幕 $index 号，Canvas 渲染不卡顿',
-          color: index % 3 == 0 ? 0xFF0000 : 0xFFFFFF,
-          type: index % 10 == 0 ? 1 : 0,
-        ));
-        _isLoadingDanmaku = false;
-      });
-    }
-  }
 
   void _startHideControlsTimer() {
     _hideControlsTimer?.cancel();
@@ -119,6 +112,134 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
   }
 
+  Future<void> _captureCurrentFrame() async {
+    final state = ref.read(playbackControllerProvider);
+    final controller = state.controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    try {
+      final path = await HlsMp4Service().captureFrame(
+        mediaUrl: controller.dataSource,
+        position: state.position,
+        headers: state.httpHeaders,
+      );
+      if (!mounted) return;
+      await Share.shareXFiles([XFile(path)], text: 'AnimePlayer 视频截图');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('截图失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _enterPictureInPicture() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await AndroidPIP().enterPipMode();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法进入画中画：$e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _downloadCurrentMedia() async {
+    final state = ref.read(playbackControllerProvider);
+    final url = state.controller?.dataSource ?? widget.videoUrl ?? widget.episodeUrl ?? '';
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+
+    final uri = Uri.tryParse(url);
+    final isHls = uri?.path.toLowerCase().endsWith('.m3u8') ?? false;
+    final baseName = '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch}';
+    if (!isHls) {
+      await ref.read(downloadServiceProvider).addDownload(url, '$baseName.mp4');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已加入下载队列')));
+      }
+      return;
+    }
+
+    final service = HlsMp4Service();
+    final progress = ValueNotifier<double>(0);
+    final detail = ValueNotifier<String>('正在读取 M3U8 播放列表…');
+    var dialogClosed = false;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final task = service.convert(
+      url: url,
+      fileName: '$baseName.mp4',
+      headers: state.httpHeaders,
+      onProgress: (value, message) {
+        progress.value = value;
+        detail.value = message;
+      },
+    );
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('M3U8 转 MP4'),
+        content: SizedBox(
+          width: 300,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ValueListenableBuilder<double>(
+                valueListenable: progress,
+                builder: (_, value, __) => LinearProgressIndicator(
+                  value: value > 0 ? value : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ValueListenableBuilder<String>(
+                valueListenable: detail,
+                builder: (_, value, __) => Text(value),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '将优先直接封装音视频流，不重新编码。DRM 加密流或 MP4 不支持的编码可能无法转换。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await service.cancel();
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              dialogClosed = true;
+            },
+            child: const Text('取消下载'),
+          ),
+        ],
+      ),
+    );
+
+    try {
+      final path = await task;
+      if (mounted) {
+        if (!dialogClosed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('MP4 已保存：$path')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        if (!dialogClosed && navigator.canPop()) navigator.pop();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('M3U8 下载失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      progress.dispose();
+      detail.dispose();
+    }
+  }
+
   void _toggleDecoder() {
     final state = ref.read(playbackControllerProvider);
     if (state.controller == null) return;
@@ -131,6 +252,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       episodeTitle: widget.episodeTitle ?? '未知',
       ruleId: widget.rule?.id ?? '',
       useSoftwareDecoder: !state.useSoftwareDecoder,
+      httpHeaders: state.httpHeaders,
     ).then((_) {
       ref.read(playbackControllerProvider).controller?.seekTo(currentPos);
     });
@@ -207,6 +329,37 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(playbackControllerProvider);
     
+    if (state.status == PlaybackStatus.failed) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, color: Colors.white70, size: 44),
+                const SizedBox(height: 12),
+                const Text('视频初始化失败', style: TextStyle(color: Colors.white, fontSize: 18)),
+                const SizedBox(height: 8),
+                Text(
+                  state.errorMessage ?? '未知播放错误',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _initPlayer,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     if (!state.isInitialized || state.controller == null) {
       return const Scaffold(
         backgroundColor: Colors.black,
@@ -265,9 +418,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     child: Text(
                       state.activeSubtitleText!,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 18,
+                        fontSize: _subtitleFontSize,
                         fontWeight: FontWeight.bold,
                         shadows: [Shadow(blurRadius: 2, color: Colors.black)],
                       ),
@@ -316,27 +469,37 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'pick_video') _pickLocalVideo();
                       if (value == 'pick_sub') _pickLocalSubtitle();
                       if (value == 'toggle_decoder') _toggleDecoder();
-                      if (value == 'download') {
-                        // 🔥 核心：加入下载队列
-                        final url = widget.videoUrl ?? widget.episodeUrl ?? '';
-                        if (url.startsWith('http')) {
-                          ref.read(downloadServiceProvider).addDownload(
-                            url,
-                            '${widget.animeTitle ?? '视频'}_${widget.episodeTitle ?? DateTime.now().millisecondsSinceEpoch.toString()}.mp4',
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 已加入下载队列')));
-                        }
+                      if (value == 'download') _downloadCurrentMedia();
+                      if (value == 'pip') _enterPictureInPicture();
+                      if (value == 'capture') _captureCurrentFrame();
+                      if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
+                      if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
+                      if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
+                      if (value == 'subtitle_delay_plus') {
+                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current + 250);
+                      }
+                      if (value == 'subtitle_delay_minus') {
+                        final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
+                        ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current - 250);
                       }
                     },
                     itemBuilder: (context) => [
                       if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
                       const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
+                      PopupMenuItem(value: 'loop', child: Text(state.loopEnabled ? '关闭单集循环' : '开启单集循环')),
+                      const PopupMenuItem(value: 'subtitle_larger', child: Text('字幕放大')),
+                      const PopupMenuItem(value: 'subtitle_smaller', child: Text('字幕缩小')),
+                      const PopupMenuItem(value: 'subtitle_delay_minus', child: Text('字幕提前 0.25 秒')),
+                      const PopupMenuItem(value: 'subtitle_delay_plus', child: Text('字幕延后 0.25 秒')),
                       PopupMenuItem(
                         value: 'toggle_decoder',
                         child: Text(state.useSoftwareDecoder ? '当前：软件解码 (点击切换硬件)' : '当前：硬件解码 (点击切换软件)'),
                       ),
                       // 🔥 菜单项：下载视频
                       if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
+                      if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
+                      const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
                     ],
                   ),
                 ],
@@ -387,9 +550,20 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         '${_formatDuration(state.position)} / ${_formatDuration(state.duration)}',
                         style: const TextStyle(color: Colors.white, fontSize: 12),
                       ),
-                      Text(
-                        '${state.playbackSpeed}x',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      PopupMenuButton<double>(
+                        tooltip: '播放速度',
+                        initialValue: state.playbackSpeed,
+                        onSelected: (speed) {
+                          ref.read(playbackControllerProvider.notifier).setPlaybackSpeed(speed);
+                          _startHideControlsTimer();
+                        },
+                        itemBuilder: (_) => const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+                            .map((v) => PopupMenuItem(value: v, child: Text('${v}x')))
+                            .toList(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          child: Text('${state.playbackSpeed}x 速度', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        ),
                       ),
                     ],
                   ),

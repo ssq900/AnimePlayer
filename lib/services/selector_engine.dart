@@ -11,6 +11,7 @@ import '../models/rule.dart';
 import '../utils/json_path_util.dart';
 import '../core/errors/app_failure.dart'; // 🔥 引入结构化异常
 import 'media_resolver.dart';
+import 'media_sniffer.dart' show ResolvedMedia;
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {
@@ -315,7 +316,7 @@ class SelectorEngine {
   }
 
   // ==================== 4. 解析播放地址 ====================
-  Future<String> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
+  Future<ResolvedMedia> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
     String extractedUrl = episodeUrl;
     if (rule.episodeLinkSelector.trim().isNotEmpty || rule.episodeLinkSelectorCss.trim().isNotEmpty) {
       try {
@@ -352,7 +353,7 @@ class SelectorEngine {
     final path = uri?.path.toLowerCase() ?? '';
     
     if (path.endsWith('.mp4') || path.endsWith('.m3u8') || path.endsWith('.flv') || path.endsWith('.avi') || path.endsWith('.mkv')) {
-      return extractedUrl;
+      return ResolvedMedia(url: extractedUrl, headers: Map<String, String>.from(_httpHeaders));
     }
 
     return await _resolver.resolve(extractedUrl);

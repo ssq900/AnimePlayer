@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:synchronized/synchronized.dart';
 import '../models/rule.dart';
 import '../models/playback_record.dart';
 import '../utils/rule_migrator.dart';
@@ -10,13 +11,18 @@ class StorageService {
   static const _keyHistory = 'watch_history'; // 兼容旧版
   static const _keyRecords = 'playback_records'; // 新版规范实体
   static const _keySchedules = 'schedules';
+  static final Lock _rulesLock = Lock();
+
+  Future<void> _saveRulesUnlocked(List<AnimeRule> rules) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyRules, jsonEncode(rules.map((e) => e.toJson()).toList()));
+  }
 
   Future<void> init() async {}
 
   // ================= 规则 =================
   Future<void> saveRules(List<AnimeRule> rules) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyRules, jsonEncode(rules.map((e) => e.toJson()).toList()));
+    await _rulesLock.synchronized(() => _saveRulesUnlocked(rules));
   }
 
   Future<List<AnimeRule>> loadRules() async {
@@ -50,27 +56,63 @@ class StorageService {
 
   Future<bool> upsertRule(AnimeRule rule) async {
     try {
-      final rules = await loadRules();
-      final index = rules.indexWhere((r) => r.id == rule.id);
-      if (index >= 0) {
-        rules[index] = rule;
-      } else {
-        rules.add(rule);
-      }
-      await saveRules(rules);
-      return true;
+      return await _rulesLock.synchronized(() async {
+        final rules = await loadRules();
+        final index = rules.indexWhere((r) => r.id == rule.id);
+        if (index >= 0) {
+          rules[index] = rule;
+        } else {
+          rules.add(rule);
+        }
+        await _saveRulesUnlocked(rules);
+        return true;
+      });
     } catch (e) {
       debugPrint('[StorageService] upsertRule 失败: $e');
       return false;
     }
   }
 
+  /// Updates only health counters on the latest stored rule, preserving concurrent edits.
+  Future<bool> updateRuleHealth(
+    String ruleId, {
+    required bool success,
+    String? errorMsg,
+  }) async {
+    try {
+      return await _rulesLock.synchronized(() async {
+        final rules = await loadRules();
+        final index = rules.indexWhere((r) => r.id == ruleId);
+        if (index < 0) return false;
+        final current = rules[index];
+        rules[index] = success
+            ? current.copyWith(
+                successCount: current.successCount + 1,
+                lastSuccessTime: DateTime.now().millisecondsSinceEpoch,
+                failCount: 0,
+                lastFailureReason: '',
+              )
+            : current.copyWith(
+                failCount: current.failCount + 1,
+                lastFailureReason: errorMsg ?? '未知错误',
+              );
+        await _saveRulesUnlocked(rules);
+        return true;
+      });
+    } catch (e) {
+      debugPrint('[StorageService] updateRuleHealth 失败: $e');
+      return false;
+    }
+  }
+
   Future<bool> deleteRule(String ruleId) async {
     try {
-      final rules = await loadRules();
-      rules.removeWhere((r) => r.id == ruleId);
-      await saveRules(rules);
-      return true;
+      return await _rulesLock.synchronized(() async {
+        final rules = await loadRules();
+        rules.removeWhere((r) => r.id == ruleId);
+        await _saveRulesUnlocked(rules);
+        return true;
+      });
     } catch (e) {
       debugPrint('[StorageService] deleteRule 失败: $e');
       return false;

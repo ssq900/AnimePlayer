@@ -7,6 +7,7 @@ import '../../services/storage_service.dart';
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
 import '../../services/subtitle_service.dart';
+import '../../services/hls_mp4_service.dart';
 
 enum GestureMode { brightness, volume, seek }
 enum PlaybackStatus { idle, loading, ready, failed }
@@ -135,6 +136,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     Map<String, String>? httpHeaders,
   }) async {
     final generation = ++_generation;
+    final requestedHeaders = httpHeaders ?? const <String, String>{};
+    final isRemoteUrl = url.startsWith('http://') || url.startsWith('https://');
+    final safeHeaders = isRemoteUrl
+        ? await HlsMp4Service().safeHeadersForPlayback(url, requestedHeaders)
+        : const <String, String>{};
+    if (generation != _generation) return;
     _animeTitle = animeTitle;
     _episodeTitle = episodeTitle;
     _ruleId = ruleId;
@@ -151,7 +158,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       isInitialized: false,
       status: PlaybackStatus.loading,
       clearError: true,
-      httpHeaders: httpHeaders ?? const {},
+      httpHeaders: safeHeaders,
       sourceUrl: url,
       isPlaying: false,
       useSoftwareDecoder: useSoftwareDecoder,
@@ -176,7 +183,7 @@ class PlaybackController extends Notifier<PlaybackState> {
       final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
       final media = isLocal
           ? Media(url)
-          : Media(url, httpHeaders: httpHeaders ?? const {});
+          : Media(url, httpHeaders: safeHeaders);
       await player.open(media, play: false);
       if (generation != _generation) {
         await player.dispose();

@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'danmaku_provider.dart';
 import 'hls_mp4_service.dart';
+import 'dandanplay_service.dart';
+import '../utils/episode_sort.dart';
 
 class OfflineCacheEntry {
   final String id;
@@ -86,6 +88,22 @@ class OfflineCacheService {
     List<DanmakuItem> danmakus = const [],
     OfflineProgress? onProgress,
   }) async {
+    final danmakuFuture = () async {
+      if (danmakus.isNotEmpty) return danmakus;
+      final episode = EpisodeSort.parse(episodeTitle).episodeNumber;
+      if (episode == null || episode <= 0 || animeTitle.trim().length < 2) {
+        return <DanmakuItem>[];
+      }
+      try {
+        return await DandanplayService().fetchForEpisode(
+          animeTitle: animeTitle,
+          episodeNumber: episode,
+        );
+      } catch (_) {
+        return <DanmakuItem>[];
+      }
+    }();
+
     final root = await _root();
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final safeTitle = _safeName('${animeTitle}_${episodeTitle}');
@@ -136,7 +154,8 @@ class OfflineCacheService {
     }
 
     final danmakuPath = '${taskDir.path}/danmaku.json';
-    await File(danmakuPath).writeAsString(jsonEncode(danmakus.map((item) => item.toJson()).toList()));
+    final resolvedDanmakus = await danmakuFuture;
+    await File(danmakuPath).writeAsString(jsonEncode(resolvedDanmakus.map((item) => item.toJson()).toList()));
     final videoFile = File(videoPath);
     final entry = OfflineCacheEntry(
       id: id,

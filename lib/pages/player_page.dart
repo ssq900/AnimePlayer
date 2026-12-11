@@ -450,8 +450,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'download') _downloadCurrentMedia();
                       if (value == 'pip') _enterPictureInPicture();
                       if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
-                      if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34));
-                      if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34));
+                      if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
+                      if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_delay_plus') {
                         final current = ref.read(playbackControllerProvider).subtitleOffsetMs;
                         ref.read(playbackControllerProvider.notifier).setSubtitleOffset(current + 250);

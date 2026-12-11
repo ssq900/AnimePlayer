@@ -339,7 +339,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('导入失败: $e'), backgroundColor: Colors.red));
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.cloud_off_outlined),
+            title: const Text('规则下载失败'),
+            content: const Text('无法连接 Kazumi 规则仓库。应用已自动尝试备用镜像和重试。请检查网络连接，切换 Wi-Fi / 移动网络，或稍后再试。\n\n详细信息：$e'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+              FilledButton(onPressed: () { Navigator.pop(ctx); _downloadAndSave(fileName, ruleName); }, child: const Text('重试')),
+            ],
+          ),
+        );
       }
     }
   }

@@ -147,14 +147,14 @@ class BangumiService {
     for (final host in hosts) {
       try {
         final url = Uri.parse('$host$path');
-        final response = (isPost
-            ? await http.post(
+        final request = isPost
+            ? http.post(
                 url,
                 headers: {..._headers, 'Content-Type': 'application/json'},
                 body: jsonEncode(body),
               )
-            : await http.get(url, headers: _headers))
-            .timeout(const Duration(seconds: 6));
+            : http.get(url, headers: _headers);
+        final response = await request.timeout(const Duration(seconds: 6));
         if (response.statusCode != 200) {
           lastError = 'HTTP ${response.statusCode} from $host';
           continue;

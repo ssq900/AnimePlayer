@@ -12,7 +12,7 @@ class DownloadTaskInfo {
   final String savePath;
   double progress;
   String speed;
-  DownloadStatus status; // 🔥 修正为 DownloadStatus
+  DownloadStatus status; // 🔥 使用 DownloadStatus
   final DownloadTask task;
 
   DownloadTaskInfo({
@@ -23,12 +23,12 @@ class DownloadTaskInfo {
     required this.task,
     this.progress = 0.0,
     this.speed = '0 KB/s',
-    this.status = DownloadStatus.idle, // 🔥 修正为 DownloadStatus.idle
+    this.status = DownloadStatus.idle, // 🔥 使用 DownloadStatus.idle
   });
 }
 
 class DownloadService extends ChangeNotifier {
-  // 🔥 修正为 DownloadManager
+  // 🔥 使用 DownloadManager
   final DownloadManager _manager = DownloadManager();
   final List<DownloadTaskInfo> tasks = [];
 
@@ -39,7 +39,6 @@ class DownloadService extends ChangeNotifier {
       await downloadDir.create(recursive: true);
     }
 
-    // 🔥 使用 manager.createDownload
     final task = await _manager.createDownload(
       url: url,
       directory: downloadDir.path,
@@ -60,8 +59,9 @@ class DownloadService extends ChangeNotifier {
     // 🔥 监听进度
     task.progressStream.listen((progress) {
       info.progress = progress.percent;
-      info.speed = progress.readableSpeed ?? '0 KB/s';
-      info.status = progress.status; // 🔥 progress.status 是 DownloadStatus
+      // 🔥 核心修复：强制转为 String
+      info.speed = progress.readableSpeed?.toString() ?? '0 KB/s';
+      info.status = progress.status;
       notifyListeners();
     });
 
@@ -89,5 +89,4 @@ class DownloadService extends ChangeNotifier {
   }
 }
 
-// 🔥 确保导入了 flutter_riverpod
 final downloadServiceProvider = ChangeNotifierProvider((ref) => DownloadService());

@@ -81,7 +81,7 @@ jobs:
           if 'org.jupnp.android.AndroidUpnpServiceImpl' not in manifest:
               manifest = re.sub(
                   r'(</application>)',
-                  r'    <service android:name="org.jupnp.android.AndroidUpnpServiceImpl"/>\\n\\1',
+                  r'    <service android:name="org.jupnp.android.AndroidUpnpServiceImpl"/>\n\1',
                   manifest,
                   count=1,
                   flags=re.S,

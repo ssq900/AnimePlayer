@@ -28,6 +28,8 @@ class PlaybackState {
   final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
+  final bool loopEnabled;
+  final int subtitleOffsetMs;
 
   const PlaybackState({
     this.controller,
@@ -45,6 +47,8 @@ class PlaybackState {
     this.useSoftwareDecoder = false,
     this.subtitles = const [],
     this.activeSubtitleText,
+    this.loopEnabled = false,
+    this.subtitleOffsetMs = 0,
   });
 
   PlaybackState copyWith({
@@ -65,6 +69,8 @@ class PlaybackState {
     bool? useSoftwareDecoder,
     List<SubtitleItem>? subtitles,
     String? activeSubtitleText,
+    bool? loopEnabled,
+    int? subtitleOffsetMs,
   }) {
     return PlaybackState(
       controller: clearController == true ? null : (controller ?? this.controller),
@@ -82,6 +88,8 @@ class PlaybackState {
       useSoftwareDecoder: useSoftwareDecoder ?? this.useSoftwareDecoder,
       subtitles: subtitles ?? this.subtitles,
       activeSubtitleText: activeSubtitleText ?? this.activeSubtitleText,
+      loopEnabled: loopEnabled ?? this.loopEnabled,
+      subtitleOffsetMs: subtitleOffsetMs ?? this.subtitleOffsetMs,
     );
   }
 }
@@ -92,6 +100,7 @@ class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
   Timer? _saveTimer;
   int _initializationGeneration = 0;
+  bool _loopSeekPending = false;
 
   String _currentUrl = '';
   String _animeTitle = '';
@@ -205,10 +214,19 @@ class PlaybackController extends Notifier<PlaybackState> {
     if (c == null) return;
 
     final pos = c.value.position;
+    final subtitlePosition = pos + Duration(milliseconds: state.subtitleOffsetMs);
+
+    if (state.loopEnabled &&
+        c.value.duration > Duration.zero &&
+        pos >= c.value.duration - const Duration(milliseconds: 350) &&
+        !_loopSeekPending) {
+      _loopSeekPending = true;
+      c.seekTo(Duration.zero).whenComplete(() => _loopSeekPending = false);
+    }
 
     String? activeText;
     for (final sub in state.subtitles) {
-      if (pos >= sub.start && pos <= sub.end) {
+      if (subtitlePosition >= sub.start && subtitlePosition <= sub.end) {
         activeText = sub.text;
         break;
       }
@@ -244,6 +262,15 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
 
     await _storage.upsertPlaybackRecord(record);
+  }
+
+  void toggleLoop() {
+    state = state.copyWith(loopEnabled: !state.loopEnabled);
+  }
+
+  void setSubtitleOffset(int milliseconds) {
+    state = state.copyWith(subtitleOffsetMs: milliseconds.clamp(-10000, 10000));
+    _onTick();
   }
 
   Future<void> setPlaybackSpeed(double speed) async {

@@ -15,6 +15,7 @@ class BangumiSubject {
   final String airDate;  // 放送日期
   final int eps;         // 总集数
   final String staff;    // 制作人员/简介
+  final String source;   // 数据源：bangumi / anilist / bilibili
 
   BangumiSubject({
     required this.id,
@@ -28,6 +29,7 @@ class BangumiSubject {
     this.airDate = '',
     this.eps = 0,
     this.staff = '',
+    this.source = 'bangumi',
   });
 
   factory BangumiSubject.fromJson(Map<String, dynamic> j) {
@@ -69,6 +71,7 @@ class BangumiSubject {
       airDate: dateStr,
       eps: episodeCount,
       staff: staffStr,
+      source: 'bangumi',
     );
   }
 }
@@ -211,6 +214,7 @@ class BangumiService {
       airDate: date,
       eps: (media['episodes'] as num?)?.toInt() ?? 0,
       staff: '',
+      source: 'anilist',
     );
   }
 
@@ -218,7 +222,7 @@ class BangumiService {
     'id': item.id, 'name': item.name, 'nameCn': item.nameCn,
     'imageUrl': item.imageUrl, 'score': item.score, 'summary': item.summary,
     'rank': item.rank, 'ratingTotal': item.ratingTotal, 'airDate': item.airDate,
-    'eps': item.eps, 'staff': item.staff,
+    'eps': item.eps, 'staff': item.staff, 'source': item.source,
   };
 
   BangumiSubject _subjectFromCache(Map<String, dynamic> json) => BangumiSubject(
@@ -233,6 +237,7 @@ class BangumiService {
     airDate: (json['airDate'] ?? '').toString(),
     eps: (json['eps'] as num?)?.toInt() ?? 0,
     staff: (json['staff'] ?? '').toString(),
+    source: (json['source'] ?? 'bangumi').toString(),
   );
 
   Future<void> _saveSubjectsCache(String key, List<BangumiSubject> items) async {
@@ -252,6 +257,55 @@ class BangumiService {
     } catch (_) {
       return [];
     }
+  }
+
+  Future<List<BangumiCalendarDay>> _fetchBilibiliCalendar() async {
+    final uri = Uri.parse(
+      'https://api.bilibili.com/pgc/web/timeline/v2?season_type=1&day_before=6&day_after=0',
+    );
+    final response = await http.get(uri, headers: {
+      ..._headers,
+      'Referer': 'https://www.bilibili.com/',
+    }).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) throw Exception('Bilibili HTTP ${response.statusCode}');
+    final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    if (json['code'] != 0) throw Exception('Bilibili timeline API error: ${json['message']}');
+    final result = json['result'] as Map<String, dynamic>? ?? {};
+    final timeline = (result['timeline'] as List?) ?? [];
+    if (timeline.isEmpty) throw Exception('Bilibili timeline returned no entries');
+    final grouped = List.generate(7, (_) => <BangumiSubject>[]);
+    for (final rawDay in timeline) {
+      if (rawDay is! Map<String, dynamic>) continue;
+      final dateText = (rawDay['date'] ?? '').toString();
+      final parsedDate = DateTime.tryParse(dateText);
+      final dayIndex = parsedDate != null
+          ? parsedDate.weekday - 1
+          : (((rawDay['day_of_week'] as num?)?.toInt() ?? 1) - 1).clamp(0, 6);
+      final episodes = (rawDay['episodes'] as List?) ?? (rawDay['items'] as List?) ?? [];
+      for (final rawItem in episodes) {
+        if (rawItem is! Map<String, dynamic>) continue;
+        final id = (rawItem['season_id'] ?? rawItem['id']) as num?;
+        if (id == null) continue;
+        final title = (rawItem['title'] ?? rawItem['season_title'] ?? '').toString();
+        if (title.isEmpty) continue;
+        grouped[dayIndex].add(BangumiSubject(
+          id: id.toInt(),
+          name: title,
+          nameCn: title,
+          imageUrl: (rawItem['cover'] ?? rawItem['square_cover'] ?? '').toString(),
+          score: 0,
+          summary: '',
+          rank: 0,
+          airDate: (rawItem['pub_index'] ?? rawItem['pub_time'] ?? dateText).toString(),
+          eps: (rawItem['total_count'] as num?)?.toInt() ?? 0,
+          source: 'bilibili',
+        ));
+      }
+    }
+    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+    return List.generate(7, (i) => BangumiCalendarDay(
+      weekdayId: i + 1, weekdayCn: weekdays[i], items: grouped[i],
+    ));
   }
 
   Future<List<BangumiCalendarDay>> _fetchAniListCalendar() async {
@@ -345,6 +399,16 @@ class BangumiService {
       return result;
     } catch (bangumiError) {
       try {
+        final fallback = await _fetchBilibiliCalendar();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_calendarCacheKey, jsonEncode(fallback.map((day) => {
+          'weekdayId': day.weekdayId,
+          'weekdayCn': day.weekdayCn,
+          'items': day.items.map(_subjectToCache).toList(),
+        }).toList()));
+        return fallback;
+      } catch (_) {}
+      try {
         final fallback = await _fetchAniListCalendar();
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(_calendarCacheKey, jsonEncode(fallback.map((day) => {
@@ -413,7 +477,31 @@ class BangumiService {
     return (data['data'] as List).map((e) => BangumiSubject.fromJson(e)).toList();
   }
 
-  Future<BangumiSubject> fetchSubjectDetail(int id) async {
+  Future<BangumiSubject> fetchSubjectDetail(int id, {String source = 'bangumi'}) async {
+    if (source == 'bilibili') {
+      final response = await http.get(
+        Uri.parse('https://api.bilibili.com/pgc/view/web/season?season_id=$id'),
+        headers: {..._headers, 'Referer': 'https://www.bilibili.com/'},
+      ).timeout(const Duration(seconds: 8));
+      final json = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      if (response.statusCode != 200 || json['code'] != 0) {
+        throw Exception('Bilibili 番剧详情暂时不可用');
+      }
+      final data = json['result'] as Map<String, dynamic>? ?? {};
+      return BangumiSubject(
+        id: id,
+        name: (data['title'] ?? '').toString(),
+        nameCn: (data['title'] ?? '').toString(),
+        imageUrl: (data['cover'] ?? '').toString(),
+        score: 0,
+        summary: (data['evaluate'] ?? '').toString(),
+        rank: 0,
+        eps: (data['total'] as num?)?.toInt() ?? 0,
+        airDate: (data['publish']?['pub_time'] ?? '').toString(),
+        staff: (data['staff'] ?? '').toString(),
+        source: 'bilibili',
+      );
+    }
     try {
       final data = await _request('/v0/subjects/$id');
       return BangumiSubject.fromJson(data);

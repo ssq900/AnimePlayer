@@ -51,6 +51,20 @@ jobs:
           path = 'android/app/src/main/AndroidManifest.xml'
           with open(path, 'r') as f:
               manifest = f.read()
+          legacy_permissions = [
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>',
+          ]
+          for permission in legacy_permissions:
+              permission_name = permission.split('"')[1]
+              if permission_name not in manifest:
+                  manifest = re.sub(
+                      r'(<manifest\\b[^>]*>)',
+                      r'\\1\\n    ' + permission,
+                      manifest,
+                      count=1,
+                      flags=re.S,
+                  )
           if 'android:supportsPictureInPicture=' not in manifest:
               manifest = re.sub(
                   r'(<activity\b[^>]*?)>',

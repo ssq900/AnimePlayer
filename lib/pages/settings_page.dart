@@ -12,6 +12,7 @@ import '../services/sync_service.dart'; // 保留以捕获 SyncConflictException
 import '../utils/animeko_adapter.dart';
 import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
+import 'rule_auto_wizard_page.dart';
 import 'debugger_page.dart';
 import 'history_page.dart';
 import 'download_page.dart';
@@ -596,6 +597,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           avatar: const Icon(Icons.folder_open, size: 16),
                           label: const Text('Animeko 文件导入'),
                           onPressed: _importAnimekoFiles,
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.auto_awesome, size: 16),
+                          label: const Text('网址智能生成'),
+                          onPressed: () async {
+                            await Navigator.push(context, MaterialPageRoute(
+                              builder: (_) => const RuleAutoWizardPage(),
+                            ));
+                            _loadRules();
+                          },
                         ),
                         ActionChip(
                           avatar: const Icon(Icons.paste, size: 16),

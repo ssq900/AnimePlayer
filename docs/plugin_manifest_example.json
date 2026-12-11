@@ -14,11 +14,6 @@
       "type": "open_builtin",
       "label": "打开离线缓存",
       "value": "offline_cache"
-    },
-    {
-      "type": "open_builtin",
-      "label": "打开规则管理",
-      "value": "rules"
     }
   ]
 }

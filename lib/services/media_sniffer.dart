@@ -34,26 +34,6 @@ class MediaSniffer {
           useShouldInterceptRequest: true,
           userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
         ),
-        onWebViewCreated: (controller) {
-          controller.addJavaScriptHandler(
-            handlerName: 'interceptUrl',
-            callback: (args) {
-              final url = args[0].toString();
-              if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
-                debugPrint('[MediaSniffer] 🎯 捕获到媒体流，立即销毁 WebView: $url');
-                completer.complete(ResolvedMedia(
-                  url: url,
-                  headers: {
-                    'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
-                    'Referer': pageUrl,
-                  },
-                ));
-                safeDispose(); // 🔥 抓到瞬间就杀
-              }
-              return null;
-            },
-          );
-        },
         shouldInterceptRequest: (controller, request) async {
           final url = request.url.toString();
           if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
@@ -75,27 +55,6 @@ class MediaSniffer {
             safeDispose(); // 🔥 抓到瞬间就杀
           }
           return null;
-        },
-        onLoadStop: (controller, url) async {
-          // 注入劫持脚本
-          const jsCode = """
-            (function() {
-              var originalFetch = window.fetch;
-              window.fetch = function() {
-                var url = arguments[0];
-                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
-                return originalFetch.apply(this, arguments);
-              };
-              var originalOpen = XMLHttpRequest.prototype.open;
-              XMLHttpRequest.prototype.open = function(method, url) {
-                if (typeof url === 'string') window.flutter_inappwebview.callHandler('interceptUrl', url);
-                return originalOpen.apply(this, arguments);
-              };
-            })();
-          """;
-          try {
-            await controller.evaluateJavascript(source: jsCode);
-          } catch (e) {}
         },
       );
 

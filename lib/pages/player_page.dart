@@ -571,7 +571,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 aspectRatio: (player.state.width != null && player.state.height != null && player.state.height! > 0)
                     ? player.state.width! / player.state.height!
                     : 16 / 9,
-                child: Video(controller: state.videoController!, controls: NoVideoControls),
+                child: Video(
+                  controller: state.videoController!,
+                  controls: NoVideoControls,
+                  pauseUponEnteringBackgroundMode: !state.backgroundPlaybackEnabled,
+                  resumeUponEnteringForegroundMode: true,
+                ),
               ),
             ),
             Positioned.fill(
@@ -656,6 +661,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'offline_cache') _cacheCurrentMedia();
                       if (value == 'open_cache') Navigator.push(context, MaterialPageRoute(builder: (_) => const OfflineCachePage()));
                       if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
+                      if (value == 'background') ref.read(playbackControllerProvider.notifier).toggleBackgroundPlayback();
                       if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_delay_plus') {

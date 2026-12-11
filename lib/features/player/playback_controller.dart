@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../services/storage_service.dart';
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
@@ -166,8 +167,12 @@ class PlaybackController extends Notifier<PlaybackState> {
         await controller.dispose();
         return;
       }
+      final prefs = await SharedPreferences.getInstance();
+      final defaultSpeed = prefs.getDouble('default_playback_speed') ?? 1.0;
+      await controller.setPlaybackSpeed(defaultSpeed.clamp(0.25, 3.0));
       controller.addListener(_onTick);
       state = state.copyWith(
+        playbackSpeed: defaultSpeed,
         isInitialized: true,
         status: PlaybackStatus.ready,
         duration: controller.value.duration,
@@ -239,6 +244,12 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
 
     await _storage.upsertPlaybackRecord(record);
+  }
+
+  Future<void> setPlaybackSpeed(double speed) async {
+    final safeSpeed = speed.clamp(0.25, 3.0);
+    await state.controller?.setPlaybackSpeed(safeSpeed);
+    state = state.copyWith(playbackSpeed: safeSpeed);
   }
 
   void updateGestureMode(GestureMode mode) => state = state.copyWith(gestureMode: mode);

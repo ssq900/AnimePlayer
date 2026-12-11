@@ -9,7 +9,7 @@ import 'package:xml/xml.dart' as xml;
 import 'package:xml/xpath.dart';
 import '../models/rule.dart';
 import '../utils/json_path_util.dart';
-import 'exceptions.dart';
+import '../core/errors/app_failure.dart'; // 🔥 引入结构化异常
 import 'media_resolver.dart';
 
 extension XmlNodeExt on xml.XmlNode {
@@ -36,7 +36,7 @@ class SelectorEngine {
     String strategy = 'direct',
   }) async {
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      throw NetworkException('非法的协议请求: 仅支持 HTTP/HTTPS');
+      throw NetworkFailure('非法的协议请求: 仅支持 HTTP/HTTPS');
     }
 
     if (strategy == 'webview' || strategy == 'iframe') {
@@ -100,14 +100,14 @@ class SelectorEngine {
             final html = await controller.evaluateJavascript(source: "document.documentElement.outerHTML");
             if (html != null && !completer.isCompleted) completer.complete(html.toString());
           } catch (e) {
-            if (!completer.isCompleted) completer.completeError(NetworkException("提取HTML失败: $e"));
+            if (!completer.isCompleted) completer.completeError(NetworkFailure("提取HTML失败: $e"));
           } finally {
             safeDispose();
           }
         },
         onReceivedError: (controller, request, error) {
           if (!completer.isCompleted && request.isForMainFrame == true) {
-            completer.completeError(NetworkException("网页加载失败: ${error.description}"));
+            completer.completeError(NetworkFailure("网页加载失败: ${error.description}"));
             safeDispose();
           }
         },
@@ -118,20 +118,20 @@ class SelectorEngine {
         timeout,
         onTimeout: () {
           safeDispose();
-          throw NetworkException('网页加载超时 (>${timeout.inSeconds}s)');
+          throw NetworkFailure('网页加载超时 (>${timeout.inSeconds}s)');
         },
       );
     } catch (e) {
       safeDispose();
-      if (e is AppException) rethrow;
-      throw NetworkException('网络请求异常: $e');
+      if (e is AppFailure) rethrow;
+      throw NetworkFailure('网络请求异常: $e');
     }
   }
 
   // ==================== 2. 网页搜索 ====================
   Future<List<SearchResult>> search(AnimeRule rule, String keyword) async {
     if (rule.searchSelector.trim().isEmpty && rule.searchSelectorCss.trim().isEmpty && rule.searchUrl.trim().isEmpty) {
-      throw ParseException('规则错误: 搜索URL或容器选择器为空');
+      throw ParseFailure('规则错误: 搜索URL或容器选择器为空', ParseStage.searchContainer);
     }
 
     final encoded = Uri.encodeComponent(keyword);
@@ -154,7 +154,10 @@ class SelectorEngine {
     try {
       final data = jsonDecode(rawJson);
       final listData = JsonPathUtil.extractList(data, rule.searchSelectorCss);
-      if (listData.isEmpty) throw ParseException('JSON 列表中未找到数据: ${rule.searchSelectorCss}');
+      
+      if (listData.isEmpty) {
+        throw ParseFailure('JSON Path 未命中任何数据: ${rule.searchSelectorCss}', ParseStage.searchContainer);
+      }
 
       final results = <SearchResult>[];
       for (final item in listData) {
@@ -164,17 +167,36 @@ class SelectorEngine {
         results.add(SearchResult(title: title.replaceAll(RegExp(r'\s+'), ' ').trim(), link: _absolute(rule.baseUrl, link), rule: rule));
       }
       
-      if (results.isEmpty) throw ParseException('JSON 解析成功，但未能提取出任何有效条目，请检查字段名');
-      return results;
+      if (results.isEmpty) {
+        throw EmptyResultFailure('JSON 列表命中 ${listData.length} 条，但未能提取出标题或链接（请检查字段名）', ParseStage.searchItems);
+      }
+      
+      // 关键词过滤
+      final filtered = results.where((r) {
+        final cleanKeyword = keyword.toLowerCase().trim();
+        final cleanTitle = r.title.toLowerCase().trim();
+        return cleanTitle.contains(cleanKeyword) || cleanKeyword.contains(cleanTitle);
+      }).toList();
+
+      if (filtered.isEmpty) {
+        throw EmptyResultFailure('JSON 数据提取成功，但经过关键词过滤后无结果', ParseStage.searchFilter);
+      }
+
+      return filtered;
+    } on AppFailure {
+      rethrow;
     } catch (e) {
-      throw ParseException('JSON 解析失败: $e');
+      throw ParseFailure('JSON 解析失败: $e', ParseStage.searchContainer);
     }
   }
 
   List<SearchResult> _searchWithCss(String rawHtml, AnimeRule rule, String keyword) {
     final doc = html_parser.parse(rawHtml);
     final containers = doc.querySelectorAll(rule.searchSelectorCss);
-    if (containers.isEmpty) throw ParseException('未找到搜索容器 (CSS: ${rule.searchSelectorCss})');
+    
+    if (containers.isEmpty) {
+      throw ParseFailure('SearchList 未命中任何容器 (CSS: ${rule.searchSelectorCss})', ParseStage.searchContainer);
+    }
 
     final items = <dom.Element>[];
     if (rule.animeLinkSelectorCss.isNotEmpty) {
@@ -185,16 +207,26 @@ class SelectorEngine {
       items.addAll(containers);
     }
 
-    final results = _filterAndMapCssResults(items, rule, keyword);
-    if (results.isEmpty) throw ParseException('CSS 容器命中，但未能提取出标题或链接 (请检查子选择器)');
+    final rawResults = _filterAndMapCssResults(items, rule, '');
+    if (rawResults.isEmpty) {
+      throw EmptyResultFailure('容器命中 ${containers.length} 个，但子选择器未提取到任何条目', ParseStage.searchItems);
+    }
+
+    final filtered = _filterAndMapCssResults(items, rule, keyword);
+    if (filtered.isEmpty) {
+      throw EmptyResultFailure('CSS 条目提取成功，但经过关键词过滤后无结果', ParseStage.searchFilter);
+    }
     
-    return results;
+    return filtered;
   }
 
   List<SearchResult> _searchWithXPath(String rawHtml, AnimeRule rule, String keyword) {
     final doc = _parseHtmlToXmlDoc(rawHtml);
     final containerNodes = doc.xpath(_normalizeXpath(rule.searchSelector));
-    if (containerNodes.isEmpty) throw ParseException('未找到搜索容器 (XPath: ${rule.searchSelector})');
+    
+    if (containerNodes.isEmpty) {
+      throw ParseFailure('SearchList 未命中任何容器 (XPath: ${rule.searchSelector})', ParseStage.searchContainer);
+    }
 
     List<xml.XmlNode> items = [];
     String itemSelector = rule.searchResultSelector.isNotEmpty ? rule.searchResultSelector : rule.animeLinkSelector;
@@ -216,12 +248,21 @@ class SelectorEngine {
         }
       }
     }
+    
+    // 如果子选择器没选到东西，兜底使用容器本身（有些规则确实是这样设计的）
     if (items.isEmpty) items = containerNodes.toList();
 
-    final results = _filterAndMapXmlResults(items, rule, keyword);
-    if (results.isEmpty) throw ParseException('XPath 容器命中，但未能提取出标题或链接 (请检查 SearchName / SearchResult)');
+    final rawResults = _filterAndMapXmlResults(items, rule, '');
+    if (rawResults.isEmpty) {
+      throw EmptyResultFailure('容器命中 ${containerNodes.length} 个，但 SearchName/SearchResult 未提取到有效条目', ParseStage.searchItems);
+    }
 
-    return results;
+    final filtered = _filterAndMapXmlResults(items, rule, keyword);
+    if (filtered.isEmpty) {
+      throw EmptyResultFailure('XPath 条目提取成功，但经过关键词过滤后无结果', ParseStage.searchFilter);
+    }
+
+    return filtered;
   }
 
   // ==================== 3. 提取剧集列表 ====================
@@ -233,11 +274,19 @@ class SelectorEngine {
     if (rule.isCssBased && rule.episodeListSelectorCss.isNotEmpty) {
       final doc = html_parser.parse(rawHtml);
       final nodes = doc.querySelectorAll(rule.episodeListSelectorCss);
-      if (nodes.isEmpty) throw ParseException('未找到剧集列表 (CSS)');
+      
+      if (nodes.isEmpty) {
+        throw ParseFailure('剧集列表未命中 (CSS: ${rule.episodeListSelectorCss})', ParseStage.episodeList);
+      }
+      
       return nodes.map((el) => EpisodeItem(title: el.text.replaceAll(RegExp(r'\s+'), ' ').trim(), link: _absolute(rule.baseUrl, el.attributes['href'] ?? ''))).where((e) => e.link.isNotEmpty).toList();
     } else {
       String epSelector = rule.chapterResultSelector.isNotEmpty ? rule.chapterResultSelector : rule.episodeListSelector;
-      if (epSelector.trim().isEmpty) throw ParseException('剧集列表选择器为空');
+      
+      if (epSelector.trim().isEmpty) {
+        throw ParseFailure('剧集列表选择器为空', ParseStage.episodeList);
+      }
+      
       final doc = _parseHtmlToXmlDoc(rawHtml);
       
       if (rule.chapterRoadsSelector.isNotEmpty) {
@@ -256,7 +305,11 @@ class SelectorEngine {
       }
 
       final nodes = doc.xpath(_normalizeXpath(epSelector));
-      if (nodes.isEmpty) throw ParseException('未找到剧集列表');
+      
+      if (nodes.isEmpty) {
+        throw ParseFailure('剧集列表未命中 (XPath: $epSelector)', ParseStage.episodeList);
+      }
+      
       return nodes.whereType<xml.XmlElement>().map((el) => EpisodeItem(title: el.textContent.trim(), link: _absolute(rule.baseUrl, el.getAttribute('href') ?? ''))).where((e) => e.link.isNotEmpty).toList();
     }
   }
@@ -270,14 +323,26 @@ class SelectorEngine {
         if (rule.isCssBased && rule.episodeLinkSelectorCss.isNotEmpty) {
           final doc = html_parser.parse(rawHtml);
           final el = doc.querySelector(rule.episodeLinkSelectorCss);
-          if (el != null) extractedUrl = el.attributes['href'] ?? el.attributes['src'] ?? episodeUrl;
+          
+          if (el != null) {
+            extractedUrl = el.attributes['href'] ?? el.attributes['src'] ?? episodeUrl;
+          } else {
+            throw ParseFailure('播放链接未命中 (CSS: ${rule.episodeLinkSelectorCss})', ParseStage.episodeLink);
+          }
         } else {
           final doc = _parseHtmlToXmlDoc(rawHtml);
           final nodes = doc.xpath(_normalizeXpath(rule.episodeLinkSelector));
           final el = nodes.whereType<xml.XmlElement>().firstOrNull;
-          if (el != null) extractedUrl = el.getAttribute('href') ?? el.getAttribute('src') ?? episodeUrl;
+          
+          if (el != null) {
+            extractedUrl = el.getAttribute('href') ?? el.getAttribute('src') ?? episodeUrl;
+          } else {
+             throw ParseFailure('播放链接未命中 (XPath: ${rule.episodeLinkSelector})', ParseStage.episodeLink);
+          }
         }
         extractedUrl = _absolute(rule.baseUrl, extractedUrl);
+      } on AppFailure {
+        rethrow;
       } catch (e) {
         debugPrint('[SelectorEngine] 规则解析失败，准备进行主动探测: $e');
       }
@@ -329,7 +394,7 @@ class SelectorEngine {
       return xml.XmlDocument.parse(cleaned);
     } catch (e) {
       debugPrint('[SelectorEngine] XML 解析崩溃: $e');
-      throw ParseException('网页 HTML 标签极度不规范 (XML解析崩溃)，建议改用 CSS 规则或更换此源');
+      throw ParseFailure('网页 HTML 标签极度不规范 (XML解析崩溃)，建议改用 CSS 规则或更换此源', ParseStage.searchContainer);
     }
   }
 
@@ -350,7 +415,10 @@ class SelectorEngine {
       return SearchResult(title: title, link: _absolute(rule.baseUrl, href), rule: rule);
     }).where((r) {
       if (r.link.isEmpty || r.title.isEmpty) return false;
-      return r.title.contains(keyword) || keyword.contains(r.title);
+      if (keyword.isEmpty) return true;
+      final cleanKeyword = keyword.toLowerCase().trim();
+      final cleanTitle = r.title.toLowerCase().trim();
+      return cleanTitle.contains(cleanKeyword) || cleanKeyword.contains(cleanTitle);
     }).toList();
   }
 
@@ -375,6 +443,7 @@ class SelectorEngine {
       return SearchResult(title: title, link: _absolute(rule.baseUrl, href), rule: rule);
     }).where((r) {
       if (r.link.isEmpty || r.title.isEmpty) return false;
+      if (keyword.isEmpty) return true;
       final cleanKeyword = keyword.toLowerCase().trim();
       final cleanTitle = r.title.toLowerCase().trim();
       return cleanTitle.contains(cleanKeyword) || cleanKeyword.contains(cleanTitle);

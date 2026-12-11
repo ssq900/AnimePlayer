@@ -1,33 +1,31 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/rule.dart';
-import '../services/storage_service.dart';
-import '../services/kazumi_service.dart';
-import '../services/sync_service.dart';
-import '../services/selector_engine.dart';
+import '../core/providers.dart'; // 🔥 引入统一注入的 Provider
 import '../services/bangumi_service.dart';
+import '../services/exceptions.dart';
+import '../services/sync_service.dart'; // 保留以捕获 SyncConflictException
 import '../utils/animeko_adapter.dart';
 import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
 import 'debugger_page.dart';
 import 'history_page.dart';
-import 'download_page.dart'; // 🔥 引入下载管理页
-
+import 'download_page.dart';
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
 import 'settings_appearance_page.dart';
 
-class SettingsPage extends StatefulWidget {
+class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
 
   @override
-  State<SettingsPage> createState() => _SettingsPageState();
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
-  final _storage = StorageService();
+class _SettingsPageState extends ConsumerState<SettingsPage> {
   List<AnimeRule> _rules = [];
 
   final _urlController = TextEditingController();
@@ -50,7 +48,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _loadRules() async {
-    final rules = await _storage.loadRules();
+    // 🔥 通过 RuleRepository 获取规则
+    final rules = await ref.read(ruleRepositoryProvider).loadRules();
     if (mounted) setState(() => _rules = rules);
   }
 
@@ -99,7 +98,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     try {
       final migrated = RuleMigrator.migrateAll(_rules);
-      await _storage.saveRules(migrated);
+      // 🔥 通过 RuleRepository 保存
+      await ref.read(ruleRepositoryProvider).saveRules(migrated);
       await _loadRules();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -140,7 +140,8 @@ class _SettingsPageState extends State<SettingsPage> {
       }
 
       if (newRule != null && newRule.baseUrl.isNotEmpty) {
-        await _storage.upsertRule(newRule);
+        // 🔥 通过 RuleRepository 写入
+        await ref.read(ruleRepositoryProvider).upsertRule(newRule);
         await _loadRules();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -160,15 +161,33 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   // ==================== WebDAV 同步 ====================
-  Future<void> _doBackup() async {
+  Future<void> _doBackup({bool force = false}) async {
     setState(() => _syncing = true);
     await _saveWebdavSettings();
     try {
-      await SyncService.backupData();
+      // 🔥 通过 SyncRepository 执行备份
+      await ref.read(syncRepositoryProvider).backup(force: force);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('✅ 云端备份成功'), backgroundColor: Colors.green),
         );
+      }
+    } on SyncConflictException catch (e) {
+      if (!mounted) return;
+      setState(() => _syncing = false);
+      final overwrite = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('发现云端数据冲突'),
+          content: Text('远端备份已被其他设备更新（${e.remoteLastModified}）。\n继续上传会用本地数据覆盖远端，是否继续？'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('强制覆盖')),
+          ],
+        ),
+      );
+      if (overwrite == true) {
+        await _doBackup(force: true);
       }
     } catch (e) {
       if (mounted) {
@@ -198,7 +217,8 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _syncing = true);
     await _saveWebdavSettings();
     try {
-      await SyncService.restoreData();
+      // 🔥 通过 SyncRepository 执行恢复
+      await ref.read(syncRepositoryProvider).restore();
       await _loadRules();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -220,7 +240,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _checkRuleHealth(AnimeRule rule) async {
     setState(() => _checkingStatus[rule.id] = true);
     try {
-      final engine = SelectorEngine();
+      final engine = ref.read(selectorEngineProvider);
       final url = rule.baseUrl.replaceAll('{keyword}', '');
       await engine.fetchHtml(url, timeout: const Duration(seconds: 10), strategy: "direct");
       if (mounted) setState(() => _healthStatus[rule.id] = true);
@@ -247,8 +267,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _showKazumiRules() async {
     showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
     try {
-      final kz = KazumiService();
-      final indexList = await kz.fetchRuleIndex();
+      // 🔥 通过 RuleRepository 拉取索引
+      final indexList = await ref.read(ruleRepositoryProvider).fetchKazumiIndex();
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
 
@@ -283,7 +303,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           trailing: const Icon(Icons.download_for_offline_outlined),
                           onTap: () {
                             Navigator.pop(sheetContext);
-                            _downloadAndSave(kz, fileName, name);
+                            _downloadAndSave(fileName, name);
                           },
                         );
                       },
@@ -303,28 +323,18 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _downloadAndSave(KazumiService kz, String fileName, String ruleName) async {
+  Future<void> _downloadAndSave(String fileName, String ruleName) async {
     showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
     try {
-      final detail = await kz.fetchRuleDetail(fileName);
-      final converted = kz.convertKazumiRule(detail);
-      final newRule = AnimeRule(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        name: converted['name'] ?? ruleName,
-        baseUrl: converted['baseUrl'] ?? '',
-        searchSelector: converted['searchSelector'] ?? '',
-        animeLinkSelector: converted['animeLinkSelector'] ?? '',
-        episodeListSelector: converted['episodeListSelector'] ?? '',
-        episodeLinkSelector: converted['episodeLinkSelector'] ?? '',
-      );
-      newRule.validate();
-      final success = await _storage.upsertRule(newRule);
+      // 🔥 通过 RuleRepository 下载并解析
+      final newRule = await ref.read(ruleRepositoryProvider).downloadKazumiRule(fileName, ruleName);
+      await ref.read(ruleRepositoryProvider).upsertRule(newRule);
+      
       if (!mounted) return;
       Navigator.of(context, rootNavigator: true).pop();
-      if (success) {
-        await _loadRules();
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已导入: ${newRule.name}'), backgroundColor: Colors.green));
-      }
+      
+      await _loadRules();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已导入: ${newRule.name}'), backgroundColor: Colors.green));
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -385,7 +395,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryPage()));
                 },
               ),
-              // 🔥 新增：下载管理入口
               ListTile(
                 leading: const Icon(Icons.download),
                 title: const Text('下载管理'),
@@ -428,7 +437,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20),
                               onPressed: () async {
-                                await _storage.deleteRule(r.id);
+                                await ref.read(ruleRepositoryProvider).deleteRule(r.id);
                                 _loadRules();
                               },
                             ),

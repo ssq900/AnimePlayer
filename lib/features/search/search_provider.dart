@@ -1,60 +1,71 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/errors/app_failure.dart';
 import '../../core/providers.dart';
-import '../../models/rule.dart'; // SearchResult 模型已集中在这里
+import '../../models/rule.dart';
 import 'search_repository.dart';
 
 final searchProvider = AsyncNotifierProvider<SearchNotifier, List<SearchResult>>(SearchNotifier.new);
 
-// 用于在 UI 上展示错误面板的 Provider
+// 用于在 UI 上展示错误面板
 final searchErrorsProvider = StateProvider<List<String>>((ref) => []);
 
 class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
+  int _currentSearchToken = 0; // 🔥 防止连续搜索导致的结果错乱
+
   @override
   Future<List<SearchResult>> build() async => [];
 
   Future<void> search(String keyword, List<AnimeRule> rules) async {
+    _currentSearchToken++;
+    final token = _currentSearchToken;
+    
+    // 重置初始状态
     state = const AsyncLoading();
     ref.read(searchErrorsProvider.notifier).state = [];
 
     final repo = ref.read(searchRepositoryProvider);
     
-    // 获取并发搜索的所有结果与错误
-    final responses = await repo.searchAll(keyword, rules);
-
     final uniqueResults = <SearchResult>[];
     final seenTitles = <String>{};
     final errors = <String>[];
 
-    for (int i = 0; i < responses.length; i++) {
-      final resp = responses[i];
-      // 因为 Future.wait 保证了顺序，这里的索引与 rules 一一对应
-      final ruleName = rules[i].name;
+    try {
+      // 🔥 核心改进：使用 await for 消费流，谁先回谁先展示
+      await for (final response in repo.searchAllStream(keyword, rules)) {
+        // 如果用户在这期间又发起了新搜索，直接中断旧的流
+        if (token != _currentSearchToken) return;
 
-      // 1. 收集去重后的结果
-      for (final res in resp.results) {
-        final cleanTitle = res.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-        if (!seenTitles.contains(cleanTitle)) {
-          seenTitles.add(cleanTitle);
-          uniqueResults.add(res);
+        // 1. 处理成功的条目（去重）
+        for (final res in response.results) {
+          final cleanTitle = res.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+          if (!seenTitles.contains(cleanTitle)) {
+            seenTitles.add(cleanTitle);
+            uniqueResults.add(res);
+          }
         }
+
+        // 2. 处理错误信息
+        if (response.failure != null) {
+          if (response.failure is ChallengeFailure) {
+            errors.add('[${response.ruleName}] 需要人机验证或防爬拦截');
+          } else {
+            errors.add('[${response.ruleName}] ${response.failure!.message}');
+          }
+          ref.read(searchErrorsProvider.notifier).state = List.from(errors);
+        }
+
+        // 3. 实时更新 UI（每次只要有新源返回，就刷新列表）
+        state = AsyncData(List.from(uniqueResults));
       }
-
-      // 2. 收集结构化的错误信息
-      if (resp.failure != null) {
-        if (resp.failure is ChallengeFailure) {
-          errors.add('[$ruleName] 需要人机验证或防爬拦截');
-        } else {
-          errors.add('[$ruleName] ${resp.failure!.message}');
-        }
+    } catch (e) {
+      if (token == _currentSearchToken && uniqueResults.isEmpty) {
+        state = AsyncError(e.toString(), StackTrace.current);
+      }
+    } finally {
+      if (token == _currentSearchToken && uniqueResults.isEmpty && errors.isNotEmpty) {
+        // 如果全部失败且没有结果，也保持空列表，让顶部错误面板展示
+        state = const AsyncData([]);
       }
     }
-
-    // 3. 更新错误状态供 UI 展示
-    ref.read(searchErrorsProvider.notifier).state = errors;
-
-    // 🔥 核心优化：即使全部失败，也返回空列表，将错误信息交给顶部的折叠面板展示
-    // 避免整个屏幕铺满红色的 AsyncError 报错
-    state = AsyncData(uniqueResults);
   }
 }

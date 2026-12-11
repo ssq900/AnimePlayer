@@ -8,8 +8,9 @@ import '../../services/storage_service.dart';
 class SearchResultWithFailure {
   final List<SearchResult> results;
   final AppFailure? failure;
+  final String ruleName; // 🔥 携带源名称，方便 UI 实时展示
   
-  SearchResultWithFailure(this.results, [this.failure]);
+  SearchResultWithFailure(this.results, this.ruleName, [this.failure]);
 }
 
 class SearchRepository {
@@ -19,50 +20,61 @@ class SearchRepository {
 
   SearchRepository(this._engine, this._storage);
 
-  Future<List<SearchResultWithFailure>> searchAll(String keyword, List<AnimeRule> rules) async {
-    final results = <SearchResultWithFailure>[];
+  /// 🔥 核心改进：返回 Stream，每个源完成时立即发射结果
+  Stream<SearchResultWithFailure> searchAllStream(String keyword, List<AnimeRule> rules) async* {
     final now = DateTime.now().millisecondsSinceEpoch;
 
-    // 🔥 核心改进：前置过滤坏源（连续失败 >= 3 次的源直接跳过）
+    // 前置过滤坏源（连续失败 >= 3 次的源直接跳过）
     final activeRules = rules.where((rule) {
       if (rule.failCount >= 3 && (now - rule.lastSuccessTime) > 24 * 60 * 60 * 1000) {
-        return false; // 如果最近 24 小时都没成功过且连败3次，跳过
+        return false;
       }
       return true;
     }).toList();
 
-    final futures = activeRules.map((rule) {
-      return _pool.run(() async {
+    if (activeRules.isEmpty) {
+      yield* Stream.empty();
+      return;
+    }
+
+    final controller = StreamController<SearchResultWithFailure>();
+    int pending = activeRules.length;
+
+    for (final rule in activeRules) {
+      _pool.run(() async {
+        SearchResultWithFailure result;
         try {
           final list = await _engine.search(rule, keyword).timeout(const Duration(seconds: 15));
-          
-          // 🔥 成功后更新健康度（清零失败次数，记录成功时间）
           _updateRuleHealth(rule, success: true);
-          
-          return SearchResultWithFailure(list);
+          result = SearchResultWithFailure(list, rule.name);
         } on TimeoutException {
           _updateRuleHealth(rule, success: false, errorMsg: '搜索超时');
-          return SearchResultWithFailure([], NetworkFailure('搜索超时'));
+          result = SearchResultWithFailure([], rule.name, NetworkFailure('搜索超时'));
         } on AppException catch (e) {
           _updateRuleHealth(rule, success: false, errorMsg: e.message);
-          return SearchResultWithFailure([], SourceUnavailableFailure(e.message));
+          result = SearchResultWithFailure([], rule.name, SourceUnavailableFailure(e.message));
         } catch (e) {
           final msg = e.toString();
           _updateRuleHealth(rule, success: false, errorMsg: msg);
           if (msg.contains('验证') || msg.contains('403')) {
-            return SearchResultWithFailure([], ChallengeFailure());
+            result = SearchResultWithFailure([], rule.name, ChallengeFailure());
           } else if (msg.contains('解析') || msg.contains('XPath') || msg.contains('CSS')) {
-            return SearchResultWithFailure([], ParseFailure(msg));
+            result = SearchResultWithFailure([], rule.name, ParseFailure(msg, ParseStage.searchItems));
+          } else {
+            result = SearchResultWithFailure([], rule.name, SourceUnavailableFailure(msg));
           }
-          return SearchResultWithFailure([], SourceUnavailableFailure(msg));
+        }
+
+        // 完成一个源，推送到流中
+        controller.add(result);
+        pending--;
+        if (pending == 0) {
+          await controller.close();
         }
       });
-    }).toList();
+    }
 
-    // 并发执行后，收集结果
-    final finished = await Future.wait(futures);
-    results.addAll(finished);
-    return results;
+    yield* controller.stream;
   }
 
   // 异步更新本地规则的健康度状态
@@ -71,7 +83,7 @@ class SearchRepository {
       final newRule = rule.copyWith(
         successCount: rule.successCount + 1,
         lastSuccessTime: DateTime.now().millisecondsSinceEpoch,
-        failCount: 0, // 成功后清零连败
+        failCount: 0,
         lastFailureReason: '',
       );
       _storage.upsertRule(newRule);
@@ -85,7 +97,6 @@ class SearchRepository {
   }
 }
 
-// ConcurrentPool 保持不变
 class ConcurrentPool {
   final int maxConcurrent;
   int _running = 0;

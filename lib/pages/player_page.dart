@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:android_pip/android_pip.dart';
+import 'package:share_plus/share_plus.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -108,6 +109,27 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (result != null && result.files.single.path != null) {
       await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
+    }
+  }
+
+  Future<void> _captureCurrentFrame() async {
+    final state = ref.read(playbackControllerProvider);
+    final controller = state.controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    try {
+      final path = await HlsMp4Service().captureFrame(
+        mediaUrl: controller.dataSource,
+        position: state.position,
+        headers: state.httpHeaders,
+      );
+      if (!mounted) return;
+      await Share.shareXFiles([XFile(path)], text: 'AnimePlayer 视频截图');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('截图失败：$e'), backgroundColor: Colors.red),
+        );
+      }
     }
   }
 
@@ -449,6 +471,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       if (value == 'toggle_decoder') _toggleDecoder();
                       if (value == 'download') _downloadCurrentMedia();
                       if (value == 'pip') _enterPictureInPicture();
+                      if (value == 'capture') _captureCurrentFrame();
                       if (value == 'loop') ref.read(playbackControllerProvider.notifier).toggleLoop();
                       if (value == 'subtitle_larger') setState(() => _subtitleFontSize = (_subtitleFontSize + 2).clamp(14, 34).toDouble());
                       if (value == 'subtitle_smaller') setState(() => _subtitleFontSize = (_subtitleFontSize - 2).clamp(14, 34).toDouble());
@@ -476,6 +499,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       // 🔥 菜单项：下载视频
                       if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载当前视频 (IDM多线程)')),
                       if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
+                      const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),
                     ],
                   ),
                 ],

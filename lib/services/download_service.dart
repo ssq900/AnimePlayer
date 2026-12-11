@@ -81,11 +81,23 @@ class DownloadService extends ChangeNotifier {
       final dot = info.fileName.lastIndexOf('.');
       final name = dot > 0 ? info.fileName.substring(0, dot) : info.fileName;
       final extension = dot > 0 ? info.fileName.substring(dot + 1) : 'mp4';
+      final lowerExtension = extension.toLowerCase();
+      const videoMimeTypes = {
+        'mkv': 'video/x-matroska',
+        'webm': 'video/webm',
+        'mov': 'video/quicktime',
+        'avi': 'video/x-msvideo',
+        '3gp': 'video/3gpp',
+        'm4v': 'video/x-m4v',
+      };
+      final customMime = videoMimeTypes[lowerExtension];
+      if (lowerExtension != 'mp4' && customMime == null) return;
       await FileSaver.instance.saveToGallery(
         name: name,
         filePath: info.savePath,
         fileExtension: extension,
-        mimeType: extension.toLowerCase() == 'mp4' ? MimeType.mp4 : MimeType.other,
+        mimeType: lowerExtension == 'mp4' ? MimeType.mp4 : MimeType.custom,
+        customMimeType: customMime,
         album: 'AnimePlayer',
       );
     } catch (error) {

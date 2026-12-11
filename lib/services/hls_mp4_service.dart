@@ -150,7 +150,7 @@ class HlsMp4Service {
 
   List<Uri> _referencedUris(Uri base, String playlist) {
     final result = <Uri>[];
-    for (final line in playlist.split(RegExp(r'\\r?\\n'))) {
+    for (final line in playlist.split(RegExp(r'\r?\n'))) {
       final value = line.trim();
       if (value.isEmpty) continue;
       if (!value.startsWith('#')) {

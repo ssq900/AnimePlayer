@@ -106,6 +106,8 @@ class PlaybackController extends Notifier<PlaybackState> {
     String ruleId = '',
     bool useSoftwareDecoder = false,
   }) async {
+    // Persist the previous episode before changing the URL/context.
+    await _saveProgressToLocal();
     _currentUrl = url;
     _animeTitle = animeTitle;
     _episodeTitle = episodeTitle;

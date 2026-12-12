@@ -33,11 +33,14 @@ class KazumiService {
     // 🔥 移除有损转换，直接使用原生 XPath 字段
     String baseUrl = kRule['searchURL'] ?? kRule['baseUrl'] ?? kRule['baseURL'] ?? '';
     String searchUrl = kRule['searchURL'] ?? '';
-    
+    // Kazumi's public rule format uses @keyword rather than {keyword}.
+    searchUrl = searchUrl.replaceAll('@keyword', '{keyword}');
+
     final searchSelector = kRule['searchList'] ?? '';
     // searchResult selects each result item/link; searchName extracts its title.
     final animeLinkSelector = kRule['searchResult'] ?? kRule['searchResultItem'] ?? '';
     final searchNameSelector = kRule['searchName'] ?? '';
+    final chapterRoadsSelector = kRule['chapterRoads'] ?? '';
     final episodeListSelector = kRule['chapterResult'] ?? '';
     final episodeLinkSelector = kRule['episodeLink'] ?? '';
 
@@ -60,6 +63,7 @@ class KazumiService {
       'animeLinkSelector': animeLinkSelector,
       'searchNameSelector': searchNameSelector,
       'episodeListSelector': episodeListSelector,
+      'chapterRoadsSelector': chapterRoadsSelector,
       'episodeLinkSelector': episodeLinkSelector,
     };
   }

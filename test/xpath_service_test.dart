@@ -9,14 +9,17 @@ void main() {
     test('maps result item and title selectors independently', () {
       final converted = service.convertKazumiRule({
         'name': 'test source',
-        'searchURL': 'https://example.com/search?wd=',
+        'searchURL': 'https://example.com/search?wd=@keyword',
         'searchList': '//div[@class="result-list"]',
+        'chapterRoads': '//div[@class="episode-roads"]',
         'searchResult': './/a[@class="result-item"]',
         'searchName': './/span[@class="title"]',
         'chapterResult': '//div[@class="episodes"]',
         'episodeLink': '//video',
       });
+      expect(converted['searchUrl'], 'https://example.com/search?wd={keyword}');
       expect(converted['searchSelector'], '//div[@class="result-list"]');
+      expect(converted['chapterRoadsSelector'], '//div[@class="episode-roads"]');
       expect(converted['animeLinkSelector'], './/a[@class="result-item"]');
       expect(converted['searchNameSelector'], './/span[@class="title"]');
       expect(converted['episodeListSelector'], '//div[@class="episodes"]');

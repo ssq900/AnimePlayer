@@ -14,6 +14,7 @@ import 'media_resolver.dart';
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {
+    if (this is xml.XmlText) return (this as xml.XmlText).value;
     return descendants.whereType<xml.XmlText>().map((n) => n.value).join();
   }
 }

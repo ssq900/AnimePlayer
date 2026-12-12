@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:synchronized/synchronized.dart';
 import '../models/rule.dart';
 import '../models/playback_record.dart';
-import '../utils/rule_migrator.dart';
 
 class StorageService {
   static const _keyRules = 'anime_rules';

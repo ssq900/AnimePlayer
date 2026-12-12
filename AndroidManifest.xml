@@ -14,7 +14,7 @@
     </queries>
 
     <application
-        android:label="Anime Aggregator"
+        android:label="番屿 AniIsle"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="true">

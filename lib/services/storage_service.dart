@@ -34,19 +34,9 @@ class StorageService {
       final List<dynamic> jsonList = jsonDecode(str);
       final rules = jsonList.map((e) => AnimeRule.fromJson(e as Map<String, dynamic>)).toList();
       
-      // 🔥 尝试平滑迁移到 CSS，并单独 catch 防止一条规则报错拖垮整个列表
-      final migratedRules = rules.map((r) {
-        try {
-          if (!r.isCssBased && r.searchSelector.isNotEmpty) {
-            return RuleMigrator.migrateToCss(r);
-          }
-        } catch (e) {
-          debugPrint('[StorageService] 规则迁移失败 (ID: ${r.id}): $e');
-        }
-        return r;
-      }).toList();
-
-      return migratedRules;
+      // XPath 与 CSS 不是可互换的选择器语言。读取时必须保留原始规则，
+      // 只允许用户通过显式迁移工具转换，避免复杂 XPath 被简化后永久失去语义。
+      return rules;
     } catch (e, stack) {
       // 🔥 核心修复：打印出真实的 JSON 解析报错，绝不静默吞掉
       debugPrint('[StorageService] 解析规则失败: $e\n$stack');

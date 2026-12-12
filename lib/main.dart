@@ -33,7 +33,7 @@ class AnimeApp extends ConsumerWidget {
     final settings = ref.watch(appSettingsProvider);
 
     return MaterialApp(
-      title: 'AnimePlayer',
+      title: '番屿 · AniIsle',
       debugShowCheckedModeBanner: false,
       
       // 🔥 动态主题配置

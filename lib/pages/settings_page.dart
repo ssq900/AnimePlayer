@@ -35,6 +35,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _userController = TextEditingController();
   final _passController = TextEditingController();
   final _bgmUrlController = TextEditingController();
+  final _bgmTokenController = TextEditingController();
+  bool _bgmLoggedIn = false;
+  String _bgmAccountName = '';
   bool _syncing = false;
   bool _obscurePass = true;
 
@@ -69,11 +72,44 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _loadBgmSettings() async {
     final prefs = await SharedPreferences.getInstance();
+    final token = await BangumiService().readAccessToken();
     if (mounted) {
       setState(() {
         _bgmUrlController.text = prefs.getString('bangumi_api_url') ?? BangumiService.defaultBaseUrl;
+        _bgmTokenController.text = token ?? '';
+        _bgmLoggedIn = token != null && token.isNotEmpty;
       });
     }
+  }
+
+  Future<void> _loginBangumi() async {
+    try {
+      final profile = await BangumiService().validateAccessToken(_bgmTokenController.text);
+      if (!mounted) return;
+      setState(() {
+        _bgmLoggedIn = true;
+        _bgmAccountName = (profile['nickname'] ?? profile['username'] ?? profile['id']).toString();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bangumi 登录成功：$_bgmAccountName')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bangumi 登录失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _logoutBangumi() async {
+    await BangumiService().logout();
+    if (!mounted) return;
+    setState(() {
+      _bgmLoggedIn = false;
+      _bgmAccountName = '';
+      _bgmTokenController.clear();
+    });
   }
 
   Future<void> _saveWebdavSettings() async {
@@ -499,6 +535,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _userController.dispose();
     _passController.dispose();
     _bgmUrlController.dispose();
+    _bgmTokenController.dispose();
     super.dispose();
   }
 
@@ -769,6 +806,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         TextField(
                           controller: _bgmUrlController,
                           decoration: const InputDecoration(labelText: 'API 镜像地址', border: OutlineInputBorder()),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _bgmTokenController,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Bangumi Access Token',
+                            helperText: '在 Bangumi 授权后粘贴 Access Token；令牌加密保存在设备安全存储中。',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(_bgmLoggedIn
+                                  ? '已登录：${_bgmAccountName.isEmpty ? 'Access Token 已验证' : _bgmAccountName}'
+                                  : '未登录 Bangumi 账号'),
+                            ),
+                            if (_bgmLoggedIn)
+                              TextButton(onPressed: _logoutBangumi, child: const Text('退出登录'))
+                            else
+                              FilledButton(onPressed: _loginBangumi, child: const Text('验证并登录')),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         ElevatedButton.icon(

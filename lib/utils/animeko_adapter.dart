@@ -2,68 +2,120 @@ import 'package:flutter/foundation.dart';
 import '../models/rule.dart';
 
 class AnimekoAdapter {
+  static List<AnimeRule> convertMany(dynamic input) {
+    dynamic sources = input;
+    if (input is Map<String, dynamic>) {
+      final exported = input['exportedMediaSourceDataList'];
+      if (exported is Map) {
+        sources = exported['mediaSources'] ?? exported['sources'];
+      } else if (input['mediaSources'] is List) {
+        sources = input['mediaSources'];
+      }
+    }
+    if (sources is List) {
+      return sources.whereType<Map>()
+          .map((e) => convert(Map<String, dynamic>.from(e)))
+          .whereType<AnimeRule>().toList();
+    }
+    if (input is Map<String, dynamic>) {
+      final rule = convert(input);
+      return rule == null ? [] : [rule];
+    }
+    throw const FormatException('JSON 中没有找到 mediaSources 或规则对象');
+  }
+
+  static String _firstField(String path) {
+    final single = RegExp(r"'([A-Za-z0-9_]+)'").firstMatch(path);
+    if (single != null) return single.group(1)!;
+    final double = RegExp(r'"([A-Za-z0-9_]+)"').firstMatch(path);
+    return double?.group(1) ?? '';
+  }
+
   static AnimeRule? convert(Map<String, dynamic> json) {
     try {
-      final Map<String, dynamic> args = json['arguments'] != null ? json['arguments'] as Map<String, dynamic> : json;
-      final name = json['factoryId'] ?? args['name'] ?? args['id'] ?? '导入的 Animeko 源';
-
-      final searchConfig = args['searchConfig'] as Map<String, dynamic>? ?? args['search'] as Map<String, dynamic>? ?? args;
-
-      // 1. 寻找搜索 URL
-      String searchUrl = searchConfig['searchUrl'] as String? ?? searchConfig['url'] as String? ?? '';
-      if (searchUrl.isEmpty) searchUrl = 'https://api.example.com/search?q={keyword}';
-
-      String baseUrl = searchUrl.contains('{keyword}') ? searchUrl.split('{keyword}').first : searchUrl;
-      if (baseUrl.endsWith('?') || baseUrl.endsWith('&')) {
-        baseUrl = baseUrl.substring(0, baseUrl.length - 1);
+      final args = json['arguments'] is Map
+          ? Map<String, dynamic>.from(json['arguments']) : json;
+      final config = args['searchConfig'] is Map
+          ? Map<String, dynamic>.from(args['searchConfig']) : args;
+      final factory = (json['factoryId'] ?? 'web-selector').toString();
+      if (factory != 'web-selector' && !factory.contains('web')) {
+        throw FormatException('暂不支持 Animeko 工厂类型：' + factory);
       }
+      final searchUrl = (config['searchUrl'] ?? config['url'] ?? '').toString();
+      if (searchUrl.isEmpty || !searchUrl.contains('{keyword}')) {
+        throw const FormatException('规则缺少带 {keyword} 占位符的 searchUrl');
+      }
+      final rawBase = (config['rawBaseUrl'] ?? '').toString().trim();
+      final parsed = Uri.tryParse(searchUrl.replaceAll('{keyword}', 'anime'));
+      final baseUrl = rawBase.isNotEmpty ? rawBase :
+          (parsed != null && parsed.hasAuthority ? parsed.origin : '');
+      if (baseUrl.isEmpty) throw const FormatException('无法推导站点 BaseURL');
 
-      // 2. 🔥 识别是否为 JSON-PATH 格式
-      final jsonPathFormat = searchConfig['selectorSubjectFormatJsonPathIndexed'] as Map<String, dynamic>?;
-      final isJson = jsonPathFormat != null;
+      final formatId = (config['subjectFormatId'] ?? 'indexed').toString().toLowerCase();
+      final indexed = config['selectorSubjectFormatIndexed'] is Map
+          ? Map<String, dynamic>.from(config['selectorSubjectFormatIndexed']) : <String, dynamic>{};
+      final formatA = config['selectorSubjectFormatA'] is Map
+          ? Map<String, dynamic>.from(config['selectorSubjectFormatA']) : <String, dynamic>{};
+      final jsonIndexed = config['selectorSubjectFormatJsonPathIndexed'] is Map
+          ? Map<String, dynamic>.from(config['selectorSubjectFormatJsonPathIndexed']) : <String, dynamic>{};
 
-      String container = '';
-      String titleField = '';
-      String linkField = '';
+      final isJson = formatId.contains('json');
+      var searchSelectorCss = '';
+      var searchNameSelectorCss = '';
+      var animeLinkSelectorCss = '';
+      var linkField = '';
 
       if (isJson) {
-        container = jsonPathFormat['selectSubjects'] as String? ?? '';
-        titleField = jsonPathFormat['selectNames'] as String? ?? '';
-        linkField = jsonPathFormat['selectLinks'] as String? ?? '';
+        final nameField = _firstField((jsonIndexed['selectNames'] ?? '').toString());
+        final link = _firstField((jsonIndexed['selectLinks'] ?? '').toString());
+        if (nameField.isEmpty || link.isEmpty) {
+          throw const FormatException('复杂 JSONPath 暂不支持；请提供直接字段选择器');
+        }
+        searchSelectorCss = r'$';
+        animeLinkSelectorCss = nameField;
+        linkField = link;
+      } else if (formatId == 'a') {
+        searchSelectorCss = (formatA['selectLists'] ?? '').toString();
+        if (searchSelectorCss.isEmpty) throw const FormatException('缺少 selectLists');
       } else {
-        // 传统 HTML CSS 格式
-        final subjectFormat = searchConfig['selectorSubjectFormatIndexed'] as Map<String, dynamic>? ?? searchConfig['selectorSubjectFormat'] as Map<String, dynamic>? ?? searchConfig;
-        container = subjectFormat['selectSubjectFormat'] as String? ?? '';
-        titleField = subjectFormat['selectNames'] as String? ?? '';
-        linkField = subjectFormat['selectLinks'] as String? ?? '';
-        if (container.isEmpty && titleField.isNotEmpty) container = titleField.split(' ').first;
-        if (container.isEmpty) container = 'body';
+        searchSelectorCss = (indexed['selectLinks'] ?? '').toString();
+        searchNameSelectorCss = (indexed['selectNames'] ?? '').toString();
+        if (searchSelectorCss.isEmpty || searchNameSelectorCss.isEmpty) {
+          throw const FormatException('indexed 规则缺少 selectLinks / selectNames');
+        }
       }
 
-      // 3. 剧集列表选择器（JSON 接口通常不需要传统的剧集请求，这里留空）
-      final channelFormat = searchConfig['selectorChannelFormatFlattened'] as Map<String, dynamic>? ?? searchConfig['selectorChannelFormat'] as Map<String, dynamic>? ?? {};
-      String episodeCss = channelFormat['selectEpisodesFromList'] as String? ?? '';
+      final flattened = config['selectorChannelFormatFlattened'] is Map
+          ? Map<String, dynamic>.from(config['selectorChannelFormatFlattened']) : <String, dynamic>{};
+      final noChannel = config['selectorChannelFormatNoChannel'] is Map
+          ? Map<String, dynamic>.from(config['selectorChannelFormatNoChannel']) : <String, dynamic>{};
+      final containers = (flattened['selectEpisodeLists'] ?? '').toString();
+      final children = (flattened['selectEpisodesFromList'] ?? '').toString();
+      final episodes = containers.isNotEmpty && children.isNotEmpty
+          ? containers + ' ' + children
+          : (noChannel['selectEpisodes'] ?? '').toString();
 
-      return AnimeRule(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
-        name: name,
+      final rule = AnimeRule(
+        id: 'animeko_' + DateTime.now().microsecondsSinceEpoch.toString(),
+        name: (args['name'] ?? 'Animeko 导入规则').toString(),
+        version: (json['version'] ?? '2').toString(),
         baseUrl: baseUrl,
+        searchUrl: searchUrl,
         searchSelector: '',
-        animeLinkSelector: '',
-        episodeListSelector: '',
-        episodeLinkSelector: '',
-        // 统一存放在 CSS 字段中：如果是 JSON，则存 JSONPath 和 Key 名
-        searchSelectorCss: container,
-        animeLinkSelectorCss: titleField,
-        episodeListSelectorCss: linkField, 
-        episodeLinkSelectorCss: episodeCss, 
-        isCssBased: !isJson, // 如果是 JSON，则不走 HTML 的 CSS 解析
-        isJsonBased: isJson, // 🔥 打上 JSON 标记
+        searchSelectorCss: searchSelectorCss,
+        searchNameSelectorCss: searchNameSelectorCss,
+        animeLinkSelectorCss: animeLinkSelectorCss,
+        episodeListSelectorCss: isJson ? linkField : episodes,
+        isCssBased: !isJson,
+        isJsonBased: isJson,
         fetchStrategy: 'direct',
+        tier: args['tier'] is num ? (args['tier'] as num).toInt().clamp(0, 3).toInt() : 1,
       );
+      rule.validate();
+      return rule;
     } catch (e, stack) {
-      debugPrint('[AnimekoAdapter] 规则转换失败: $e\n$stack');
-      return null;
+      debugPrint('[AnimekoAdapter] 转换失败: ' + e.toString() + '\n' + stack.toString());
+      rethrow;
     }
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -114,21 +115,29 @@ class BangumiService {
 
     if (_fastestHost != null) return _fastestHost!;
 
-    try {
-      final fastest = await Future.any(
-        _mirrorHosts.map((host) async {
+    final completer = Completer<String>();
+    var completed = 0;
+    for (final host in _mirrorHosts) {
+      () async {
+        try {
           final resp = await http.get(Uri.parse('$host/calendar'), headers: _headers)
               .timeout(const Duration(seconds: 3));
-          if (resp.statusCode == 200) return host;
-          throw Exception('Status: ${resp.statusCode}');
-        }),
-      );
-      _fastestHost = fastest;
-      return fastest;
-    } catch (_) {
-      _fastestHost = _mirrorHosts.first;
-      return _fastestHost!;
+          if (resp.statusCode == 200 && !completer.isCompleted) {
+            completer.complete(host);
+            return;
+          }
+        } catch (_) {
+          // 单个镜像失败不应终止其他镜像探测。
+        }
+        completed++;
+        if (completed == _mirrorHosts.length && !completer.isCompleted) {
+          completer.completeError(Exception('所有 Bangumi API 镜像均不可用'));
+        }
+      }();
     }
+    final fastest = await completer.future;
+    _fastestHost = fastest;
+    return fastest;
   }
 
   Future<dynamic> _request(String path, {bool isPost = false, Map<String, dynamic>? body}) async {

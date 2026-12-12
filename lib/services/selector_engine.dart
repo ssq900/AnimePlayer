@@ -14,6 +14,7 @@ import 'media_resolver.dart';
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {
+    if (this is xml.XmlText) return (this as xml.XmlText).value;
     return descendants.whereType<xml.XmlText>().map((n) => n.value).join();
   }
 }
@@ -207,12 +208,15 @@ class SelectorEngine {
       items.addAll(containers);
     }
 
-    final rawResults = _filterAndMapCssResults(items, rule, '');
+    final nameElements = rule.searchNameSelectorCss.isEmpty
+        ? <dom.Element>[]
+        : doc.querySelectorAll(rule.searchNameSelectorCss);
+    final rawResults = _filterAndMapCssResults(items, rule, '', nameElements: nameElements);
     if (rawResults.isEmpty) {
       throw EmptyResultFailure('容器命中 ${containers.length} 个，但子选择器未提取到任何条目', ParseStage.searchItems);
     }
 
-    final filtered = _filterAndMapCssResults(items, rule, keyword);
+    final filtered = _filterAndMapCssResults(items, rule, keyword, nameElements: nameElements);
     if (filtered.isEmpty) {
       throw EmptyResultFailure('CSS 条目提取成功，但经过关键词过滤后无结果', ParseStage.searchFilter);
     }
@@ -408,10 +412,15 @@ class SelectorEngine {
     return res;
   }
 
-  List<SearchResult> _filterAndMapCssResults(List<dom.Element> items, AnimeRule rule, String keyword) {
-    return items.map((el) {
+  List<SearchResult> _filterAndMapCssResults(
+    List<dom.Element> items, AnimeRule rule, String keyword, {
+    List<dom.Element> nameElements = const [],
+  }) {
+    return List<SearchResult>.generate(items.length, (index) {
+      final el = items[index];
       final href = el.attributes['href'] ?? el.attributes['src'] ?? '';
-      final title = el.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final titleElement = index < nameElements.length ? nameElements[index] : el;
+      final title = titleElement.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       return SearchResult(title: title, link: _absolute(rule.baseUrl, href), rule: rule);
     }).where((r) {
       if (r.link.isEmpty || r.title.isEmpty) return false;

@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
@@ -7,7 +12,8 @@ import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../services/danmaku_provider.dart';
-import '../services/download_service.dart'; // 🔥 引入下载服务
+import '../services/download_service.dart';
+import '../services/danmaku_service.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
   final String? videoUrl;
@@ -45,6 +51,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   double _seekPosition = 0.0;
   String _activeGesture = '';
   bool _isGestureActive = false;
+  final GlobalKey _captureKey = GlobalKey();
+  String? _localVideoPath;
+  bool _isLooping = false;
   double _gestureStartX = 0;
   double _gestureStartY = 0;
   Duration _gestureStartPosition = Duration.zero;
@@ -63,29 +72,78 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ? widget.videoUrl!
           : (widget.episodeUrl ?? '');
       if (url.isNotEmpty) {
+        if (!url.startsWith('http://') && !url.startsWith('https://')) _localVideoPath = url;
         ref.read(playbackControllerProvider.notifier).initialize(
           url,
           animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
           episodeTitle: widget.episodeTitle ?? '未知剧集',
           ruleId: widget.rule?.id ?? '',
-        );
+        ).then((_) async {
+          if (_localVideoPath != null) await _loadSidecarSubtitle(_localVideoPath!);
+        });
       }
     });
   }
 
   Future<void> _loadDanmaku() async {
-    await Future.delayed(const Duration(seconds: 1));
-    if (mounted) {
-      setState(() {
-        _currentDanmakus = List.generate(200, (index) => DanmakuItem(
-          time: index * 0.5,
-          text: '测试弹幕 $index 号，Canvas 渲染不卡顿',
-          color: index % 3 == 0 ? 0xFF0000 : 0xFFFFFF,
-          type: index % 10 == 0 ? 1 : 0,
-        ));
-        _isLoadingDanmaku = false;
-      });
+    final url = (widget.videoUrl?.isNotEmpty == true) ? widget.videoUrl! : (widget.episodeUrl ?? '');
+    final localPath = _localVideoPath ?? (url.startsWith('http') ? null : url);
+    if (localPath == null || localPath.isEmpty || !await File(localPath).exists()) {
+      if (mounted) setState(() { _currentDanmakus = []; _isLoadingDanmaku = false; });
+      return;
     }
+    if (mounted) setState(() => _isLoadingDanmaku = true);
+    try {
+      final items = await DanmakuService().loadOrDownloadForLocalVideo(localPath,
+        animeTitle: widget.animeTitle ?? widget.title, episodeTitle: widget.episodeTitle);
+      if (mounted) setState(() { _currentDanmakus = items; _isLoadingDanmaku = false; });
+    } catch (e) {
+      if (mounted) setState(() { _currentDanmakus = []; _isLoadingDanmaku = false; });
+      debugPrint('[PlayerPage] 弹幕加载失败: $e');
+    }
+  }
+
+  void _showMessage(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _importLocalDanmaku() async {
+    final videoPath = _localVideoPath;
+    if (videoPath == null) { _showMessage('请先打开本地视频'); return; }
+    final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xml', 'json']);
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    try {
+      final items = await DanmakuService().importFile(videoPath, path);
+      if (mounted) setState(() => _currentDanmakus = items);
+      _showMessage('已导入并保存 ' + items.length.toString() + ' 条弹幕');
+    } catch (e) { _showMessage('弹幕导入失败：$e'); }
+  }
+
+  Future<void> _downloadLocalDanmaku() async {
+    final videoPath = _localVideoPath;
+    if (videoPath == null) { _showMessage('请先下载视频到本地，再按文件特征识别弹幕'); return; }
+    try {
+      _showMessage('正在识别视频并下载弹幕…');
+      final items = await DanmakuService().loadOrDownloadForLocalVideo(videoPath,
+        animeTitle: widget.animeTitle ?? widget.title, episodeTitle: widget.episodeTitle, forceDownload: true);
+      if (mounted) setState(() => _currentDanmakus = items);
+      _showMessage('弹幕下载完成：' + items.length.toString() + ' 条');
+    } catch (e) { _showMessage('弹幕下载失败：$e'); }
+  }
+
+  Future<void> _captureFrame() async {
+    try {
+      final boundary = _captureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final image = await boundary.toImage(pixelRatio: 2);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return;
+      final dir = await getTemporaryDirectory();
+      final file = File(dir.path + '/animeplayer_' + DateTime.now().millisecondsSinceEpoch.toString() + '.png');
+      await file.writeAsBytes(data.buffer.asUint8List());
+      await Share.shareXFiles([XFile(file.path)], text: 'AnimePlayer 播放截图');
+    } catch (e) { _showMessage('截图失败：$e'); }
   }
 
   void _startHideControlsTimer() {
@@ -103,16 +161,32 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Future<void> _pickLocalVideo() async {
     final result = await FilePicker.platform.pickFiles(type: FileType.video);
     if (result != null && result.files.single.path != null) {
+      _localVideoPath = result.files.single.path!;
       ref.read(playbackControllerProvider.notifier).initialize(
         result.files.single.path!,
         animeTitle: '本地视频',
         episodeTitle: result.files.single.name,
-      );
+      ).then((_) async {
+        await _loadSidecarSubtitle(_localVideoPath!);
+        await _loadDanmaku();
+      });
+    }
+  }
+
+  Future<void> _loadSidecarSubtitle(String videoPath) async {
+    final dot = videoPath.lastIndexOf('.');
+    final stem = dot > 0 ? videoPath.substring(0, dot) : videoPath;
+    for (final ext in ['ass', 'ssa', 'srt', 'vtt']) {
+      final candidate = File(stem + '.' + ext);
+      if (await candidate.exists()) {
+        await ref.read(playbackControllerProvider.notifier).loadSubtitle(candidate.path);
+        break;
+      }
     }
   }
 
   Future<void> _pickLocalSubtitle() async {
-    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['srt', 'vtt']);
+    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['srt', 'vtt', 'ass', 'ssa']);
     if (result != null && result.files.single.path != null) {
       await ref.read(playbackControllerProvider.notifier).loadSubtitle(result.files.single.path!);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('✅ 字幕加载成功')));
@@ -208,9 +282,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final state = ref.watch(playbackControllerProvider);
     
     if (!state.isInitialized || state.controller == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: state.errorMessage.isEmpty
+                ? const CircularProgressIndicator()
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.error_outline, color: Colors.white70, size: 42),
+                    const SizedBox(height: 12),
+                    Text(state.errorMessage, textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white)),
+                    const SizedBox(height: 16),
+                    OutlinedButton(onPressed: _initPlayer, child: const Text('重试')),
+                  ]),
+          ),
+        ),
       );
     }
 
@@ -234,7 +322,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         onPanStart: _onGestureStart,
         onPanUpdate: _onGestureUpdate,
         onPanEnd: _onGestureEnd,
-        child: Stack(
+        child: RepaintBoundary(
+          key: _captureKey,
+          child: Stack(
           children: [
             Center(
               child: AspectRatio(
@@ -280,11 +370,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             if (_isGestureActive && _activeGesture == 'seek') _buildSeekHUD(state),
           ],
         ),
+        ),
       ),
     );
   }
 
   Widget _buildControlsLayer(BuildContext context, PlaybackState state, bool isLocal) {
+    final controller = state.controller!;
     return Container(
       color: Colors.black26,
       child: Stack(
@@ -315,6 +407,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     onSelected: (value) {
                       if (value == 'pick_video') _pickLocalVideo();
                       if (value == 'pick_sub') _pickLocalSubtitle();
+                      if (value == 'import_danmaku') _importLocalDanmaku();
+                      if (value == 'download_danmaku') _downloadLocalDanmaku();
+                      if (value == 'screenshot') _captureFrame();
+                      if (value == 'toggle_loop') {
+                        setState(() => _isLooping = !_isLooping);
+                        controller.setLooping(_isLooping);
+                      }
                       if (value == 'toggle_decoder') _toggleDecoder();
                       if (value == 'download') {
                         // 🔥 核心：加入下载队列
@@ -329,8 +428,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       }
                     },
                     itemBuilder: (context) => [
-                      if (isLocal) const PopupMenuItem(value: 'pick_video', child: Text('打开其他本地视频')),
-                      const PopupMenuItem(value: 'pick_sub', child: Text('导入本地字幕 (SRT/VTT)')),
+                      const PopupMenuItem(value: 'pick_video', child: Text('打开本地视频')),
+                      const PopupMenuItem(value: 'pick_sub', child: Text('导入字幕 (SRT/VTT/ASS/SSA)')),
+                      if (isLocal) const PopupMenuItem(value: 'import_danmaku', child: Text('导入本地弹幕 (XML/JSON)')),
+                      if (isLocal) const PopupMenuItem(value: 'download_danmaku', child: Text('识别并下载本集弹幕（弹弹play）')),
+                      const PopupMenuItem(value: 'screenshot', child: Text('截图并分享')),
+                      PopupMenuItem(value: 'toggle_loop', child: Text(_isLooping ? '关闭单集循环' : '开启单集循环')),
                       PopupMenuItem(
                         value: 'toggle_decoder',
                         child: Text(state.useSoftwareDecoder ? '当前：软件解码 (点击切换硬件)' : '当前：硬件解码 (点击切换软件)'),
@@ -387,10 +490,33 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         '${_formatDuration(state.position)} / ${_formatDuration(state.duration)}',
                         style: const TextStyle(color: Colors.white, fontSize: 12),
                       ),
-                      Text(
-                        '${state.playbackSpeed}x',
-                        style: const TextStyle(color: Colors.white, fontSize: 12),
-                      ),
+                      Row(children: [
+                        Text('${state.playbackSpeed}x', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                        PopupMenuButton<double>(
+                          tooltip: '播放速度',
+                          initialValue: state.playbackSpeed,
+                          onSelected: (speed) => controller.setPlaybackSpeed(speed),
+                          itemBuilder: (_) => [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0]
+                              .map((v) => PopupMenuItem(value: v, child: Text('${v}x'))).toList(),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            child: Icon(Icons.speed, color: Colors.white, size: 20),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: _isLooping ? '关闭单集循环' : '单集循环',
+                          icon: Icon(Icons.repeat_one, color: _isLooping ? Colors.redAccent : Colors.white70),
+                          onPressed: () {
+                            setState(() => _isLooping = !_isLooping);
+                            controller.setLooping(_isLooping);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: '截图',
+                          icon: const Icon(Icons.photo_camera_outlined, color: Colors.white70),
+                          onPressed: _captureFrame,
+                        ),
+                      ]),
                     ],
                   ),
                 ],

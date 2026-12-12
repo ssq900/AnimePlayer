@@ -17,6 +17,7 @@ class AnimeRule {
   final String episodeLinkSelector;
   
   final String searchSelectorCss;
+  final String searchNameSelectorCss;
   final String animeLinkSelectorCss;
   final String episodeListSelectorCss;
   final String episodeLinkSelectorCss;
@@ -47,6 +48,7 @@ class AnimeRule {
     this.chapterResultSelector = '',
     this.episodeLinkSelector = '',
     this.searchSelectorCss = '',
+    this.searchNameSelectorCss = '',
     this.animeLinkSelectorCss = '',
     this.episodeListSelectorCss = '',
     this.episodeLinkSelectorCss = '',
@@ -77,7 +79,8 @@ class AnimeRule {
         'searchNameSelector': searchNameSelector, 'searchResultSelector': searchResultSelector,
         'episodeListSelector': episodeListSelector, 'chapterRoadsSelector': chapterRoadsSelector,
         'chapterResultSelector': chapterResultSelector, 'episodeLinkSelector': episodeLinkSelector,
-        'searchSelectorCss': searchSelectorCss, 'animeLinkSelectorCss': animeLinkSelectorCss,
+        'searchSelectorCss': searchSelectorCss, 'searchNameSelectorCss': searchNameSelectorCss,
+        'animeLinkSelectorCss': animeLinkSelectorCss,
         'episodeListSelectorCss': episodeListSelectorCss, 'episodeLinkSelectorCss': episodeLinkSelectorCss,
         'isCssBased': isCssBased, 'isJsonBased': isJsonBased, 'fetchStrategy': fetchStrategy,
         'useNativePlayer': useNativePlayer, 'tier': tier,
@@ -100,7 +103,8 @@ class AnimeRule {
       chapterRoadsSelector: j['chapterRoadsSelector'] ?? '',
       chapterResultSelector: j['chapterResultSelector'] ?? '',
       episodeLinkSelector: j['episodeLinkSelector'] ?? '',
-      searchSelectorCss: j['searchSelectorCss'] ?? '', 
+      searchSelectorCss: j['searchSelectorCss'] ?? '',
+      searchNameSelectorCss: j['searchNameSelectorCss'] ?? '',
       animeLinkSelectorCss: j['animeLinkSelectorCss'] ?? '',
       episodeListSelectorCss: j['episodeListSelectorCss'] ?? '', 
       episodeLinkSelectorCss: j['episodeLinkSelectorCss'] ?? '',
@@ -118,7 +122,7 @@ class AnimeRule {
   }
 
   AnimeRule copyWith({ 
-    String? searchSelectorCss, String? animeLinkSelectorCss, String? episodeListSelectorCss, String? episodeLinkSelectorCss, 
+    String? searchSelectorCss, String? searchNameSelectorCss, String? animeLinkSelectorCss, String? episodeListSelectorCss, String? episodeLinkSelectorCss, 
     bool? isCssBased, bool? isJsonBased, String? fetchStrategy, int? tier, 
     String? lastFailureReason, String? lastFailureStage, int? lastSuccessTime, int? successCount, int? failCount 
   }) {
@@ -129,6 +133,7 @@ class AnimeRule {
       episodeListSelector: this.episodeListSelector, chapterRoadsSelector: this.chapterRoadsSelector,
       chapterResultSelector: this.chapterResultSelector, episodeLinkSelector: this.episodeLinkSelector,
       searchSelectorCss: searchSelectorCss ?? this.searchSelectorCss,
+      searchNameSelectorCss: searchNameSelectorCss ?? this.searchNameSelectorCss,
       animeLinkSelectorCss: animeLinkSelectorCss ?? this.animeLinkSelectorCss,
       episodeListSelectorCss: episodeListSelectorCss ?? this.episodeListSelectorCss,
       episodeLinkSelectorCss: episodeLinkSelectorCss ?? this.episodeLinkSelectorCss,

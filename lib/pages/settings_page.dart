@@ -17,6 +17,7 @@ import 'download_page.dart';
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
 import 'settings_appearance_page.dart';
+import 'animeko_import_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -456,6 +457,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           avatar: const Icon(Icons.cloud_download, size: 16),
                           label: const Text('Kazumi 仓库'),
                           onPressed: _showKazumiRules,
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.data_object, size: 16),
+                          label: const Text('Animeko JSON / URL 导入'),
+                          onPressed: () => Navigator.push(context,
+                            MaterialPageRoute(builder: (_) => const AnimekoImportPage()))
+                            .then((_) => _loadRules()),
                         ),
                         ActionChip(
                           avatar: const Icon(Icons.paste, size: 16),

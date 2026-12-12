@@ -6,6 +6,8 @@ import '../../services/storage_service.dart';
 import '../../models/playback_record.dart';
 import '../../utils/episode_sort.dart';
 import '../../services/subtitle_service.dart';
+import '../../services/media_sniffer.dart';
+import 'package:flutter/foundation.dart';
 
 enum GestureMode { brightness, volume, seek }
 
@@ -23,6 +25,7 @@ class PlaybackState {
   final bool useSoftwareDecoder;
   final List<SubtitleItem> subtitles;
   final String? activeSubtitleText;
+  final String errorMessage;
 
   const PlaybackState({
     this.controller,
@@ -37,6 +40,7 @@ class PlaybackState {
     this.useSoftwareDecoder = false,
     this.subtitles = const [],
     this.activeSubtitleText,
+    this.errorMessage = '',
   });
 
   PlaybackState copyWith({
@@ -52,9 +56,11 @@ class PlaybackState {
     bool? useSoftwareDecoder,
     List<SubtitleItem>? subtitles,
     String? activeSubtitleText,
+    String? errorMessage,
+    bool clearController = false,
   }) {
     return PlaybackState(
-      controller: controller ?? this.controller,
+      controller: clearController ? null : controller ?? this.controller,
       isInitialized: isInitialized ?? this.isInitialized,
       position: position ?? this.position,
       duration: duration ?? this.duration,
@@ -66,6 +72,7 @@ class PlaybackState {
       useSoftwareDecoder: useSoftwareDecoder ?? this.useSoftwareDecoder,
       subtitles: subtitles ?? this.subtitles,
       activeSubtitleText: activeSubtitleText ?? this.activeSubtitleText,
+      errorMessage: errorMessage ?? this.errorMessage,
     );
   }
 }
@@ -75,6 +82,7 @@ final playbackControllerProvider = NotifierProvider<PlaybackController, Playback
 class PlaybackController extends Notifier<PlaybackState> {
   final _storage = StorageService();
   Timer? _saveTimer;
+  bool _saveInFlight = false;
 
   String _currentUrl = '';
   String _animeTitle = '';
@@ -84,8 +92,9 @@ class PlaybackController extends Notifier<PlaybackState> {
   @override
   PlaybackState build() {
     ref.onDispose(() {
-      state.controller?.dispose();
       _saveTimer?.cancel();
+      _saveProgressToLocal();
+      state.controller?.dispose();
     });
     return const PlaybackState();
   }
@@ -97,37 +106,53 @@ class PlaybackController extends Notifier<PlaybackState> {
     String ruleId = '',
     bool useSoftwareDecoder = false,
   }) async {
+    // Persist the previous episode before changing the URL/context.
+    await _saveProgressToLocal();
     _currentUrl = url;
     _animeTitle = animeTitle;
     _episodeTitle = episodeTitle;
     _ruleId = ruleId;
 
-    state.controller?.dispose();
+    _saveTimer?.cancel();
+    final previous = state.controller;
+    state = state.copyWith(clearController: true, isInitialized: false,
+        errorMessage: '', useSoftwareDecoder: useSoftwareDecoder);
+    await previous?.dispose();
 
     final isLocal = !url.startsWith('http://') && !url.startsWith('https://');
     final options = VideoPlayerOptions(mixWithOthers: true);
-
+    final headers = isLocal ? <String, String>{} : MediaSniffer.takeHeadersFor(url);
     final controller = isLocal
         ? VideoPlayerController.file(File(url), videoPlayerOptions: options)
-        : VideoPlayerController.networkUrl(Uri.parse(url), videoPlayerOptions: options);
+        : VideoPlayerController.networkUrl(Uri.parse(url),
+            httpHeaders: headers, videoPlayerOptions: options);
 
-    state = state.copyWith(controller: controller, isInitialized: false, useSoftwareDecoder: useSoftwareDecoder);
-    await controller.initialize();
-
-    if (!isLocal) {
-      final record = await _storage.getPlaybackRecord(url);
-      if (record != null && record.progress > 0) {
-        await controller.seekTo(Duration(milliseconds: record.progress));
+    state = state.copyWith(controller: controller);
+    try {
+      await controller.initialize();
+      if (!isLocal) {
+        final record = await _storage.getPlaybackRecord(url);
+        if (record != null && record.progress > 0) {
+          await controller.seekTo(Duration(milliseconds: record.progress));
+        }
+      }
+      if (state.controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_onTick);
+      state = state.copyWith(isInitialized: true,
+          duration: controller.value.duration, errorMessage: '');
+      await controller.play();
+      state = state.copyWith(isPlaying: true);
+    } catch (error, stackTrace) {
+      debugPrint('[PlaybackController] 初始化失败: $error\n$stackTrace');
+      await controller.dispose();
+      if (state.controller == controller) {
+        state = state.copyWith(clearController: true, isInitialized: false,
+            isPlaying: false, errorMessage: '视频初始化失败：$error');
       }
     }
-
-    controller.addListener(_onTick);
-    state = state.copyWith(
-      isInitialized: true,
-      duration: controller.value.duration,
-    );
-    await controller.play();
-    state = state.copyWith(isPlaying: true);
   }
 
   Future<void> loadSubtitle(String filePath) async {
@@ -158,27 +183,33 @@ class PlaybackController extends Notifier<PlaybackState> {
     );
 
     if (c.value.isPlaying && _currentUrl.startsWith('http')) {
+      _saveTimer ??= Timer.periodic(const Duration(seconds: 5), (_) => _saveProgressToLocal());
+    } else {
       _saveTimer?.cancel();
-      _saveTimer = Timer(const Duration(seconds: 5), _saveProgressToLocal);
+      _saveTimer = null;
+      _saveProgressToLocal();
     }
   }
 
   Future<void> _saveProgressToLocal() async {
     final c = state.controller;
-    if (c == null || !c.value.isInitialized || _currentUrl.isEmpty) return;
-
-    final record = PlaybackRecord(
-      animeTitle: _animeTitle,
-      episodeTitle: _episodeTitle,
-      episodeSort: EpisodeSort.parse(_episodeTitle).episodeNumber,
-      url: _currentUrl,
-      ruleId: _ruleId,
-      progress: c.value.position.inMilliseconds,
-      duration: c.value.duration.inMilliseconds,
-      lastUpdated: DateTime.now().millisecondsSinceEpoch,
-    );
-
-    await _storage.upsertPlaybackRecord(record);
+    if (_saveInFlight || c == null || !c.value.isInitialized || _currentUrl.isEmpty) return;
+    _saveInFlight = true;
+    try {
+      final record = PlaybackRecord(
+        animeTitle: _animeTitle, episodeTitle: _episodeTitle,
+        episodeSort: EpisodeSort.parse(_episodeTitle).episodeNumber,
+        url: _currentUrl, ruleId: _ruleId,
+        progress: c.value.position.inMilliseconds,
+        duration: c.value.duration.inMilliseconds,
+        lastUpdated: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _storage.upsertPlaybackRecord(record);
+    } catch (error, stackTrace) {
+      debugPrint('[PlaybackController] 保存播放进度失败: $error\n$stackTrace');
+    } finally {
+      _saveInFlight = false;
+    }
   }
 
   void updateGestureMode(GestureMode mode) => state = state.copyWith(gestureMode: mode);

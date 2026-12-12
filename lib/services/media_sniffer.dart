@@ -4,6 +4,11 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'exceptions.dart';
 
 class MediaSniffer {
+  static final Map<String, Map<String, String>> _requestHeaders = {};
+
+  static Map<String, String> takeHeadersFor(String mediaUrl) =>
+      Map<String, String>.from(_requestHeaders.remove(mediaUrl) ?? const {});
+
   static final _videoRegex = RegExp(r'\.(m3u8|mp4|flv|avi|mkv)(\?|$)', caseSensitive: false);
 
   Future<String> sniffMediaUrl(String pageUrl, {Duration timeout = const Duration(seconds: 25)}) async {
@@ -44,9 +49,16 @@ class MediaSniffer {
         shouldInterceptRequest: (controller, request) async {
           final url = request.url.toString();
           if (_videoRegex.hasMatch(url) && !completer.isCompleted) {
-            debugPrint('[MediaSniffer] 🎯 网络拦截到媒体流，立即销毁 WebView: $url');
+            final headers = <String, String>{};
+            try {
+              request.headers?.forEach((key, value) {
+                if (value != null) headers[key] = value.toString();
+              });
+            } catch (_) {}
+            if (headers.isNotEmpty) _requestHeaders[url] = headers;
+            debugPrint('[MediaSniffer] 🎯 捕获媒体流及请求头: $url');
             completer.complete(url);
-            safeDispose(); // 🔥 抓到瞬间就杀
+            safeDispose();
           }
           return null;
         },

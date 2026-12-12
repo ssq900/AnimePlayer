@@ -16,7 +16,6 @@ class SyncConflictException implements Exception {
 
 class SyncService {
   static const _remoteFileName = 'animeplayer_backup.json';
-  static const _remoteTempFileName = 'animeplayer_backup.json.tmp';
   static const _lastSyncedEtagKey = 'webdav_last_etag';
 
   static Future<dynamic> _getClient() async {
@@ -68,23 +67,30 @@ class SyncService {
       };
       final bytes = utf8.encode(jsonEncode(data));
 
+      // 独立临时文件避免多个设备/进程写入同一个 .tmp。
+      final remoteTempFileName = 'animeplayer_backup.' +
+          DateTime.now().microsecondsSinceEpoch.toString() + '.tmp';
       debugPrint('[SyncService] 正在上传临时备份文件...');
-      await client.write(_remoteTempFileName, bytes);
+      await client.write(remoteTempFileName, bytes);
 
       // 校验临时文件是否完整（大小对比）
-      final remoteTempProps = await client.readProps(_remoteTempFileName);
+      final remoteTempProps = await client.readProps(remoteTempFileName);
       if (remoteTempProps.size != bytes.length) {
         throw NetworkException('云端文件大小校验失败，可能网络中断');
       }
 
-      // 🔥 阶段 3：原子替换
-      debugPrint('[SyncService] 校验通过，正在执行原子替换...');
-      try {
-        await client.remove(_remoteFileName);
-      } catch (_) {
-        // 忽略旧文件不存在的异常
+      // 提交前再次检查 ETag，缩小并发设备覆盖窗口。
+      final latestProps = await (() async {
+        try { return await client.readProps(_remoteFileName); } catch (_) { return null; }
+      })();
+      if (!force && lastEtag != null && latestProps?.eTag != null &&
+          latestProps!.eTag != lastEtag) {
+        try { await client.remove(remoteTempFileName); } catch (_) {}
+        throw SyncConflictException(latestProps.mTime?.toString() ?? '未知时间');
       }
-      await client.mv(_remoteTempFileName, _remoteFileName);
+
+      // WebDAV MOVE 通常以 Overwrite=T 替换目标；不要先删除正式备份。
+      await client.mv(remoteTempFileName, _remoteFileName);
 
       // 🔥 阶段 4：记录本次上传后的新 ETag
       final newProps = await client.readProps(_remoteFileName);

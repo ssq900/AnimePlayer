@@ -11,6 +11,7 @@ import '../models/rule.dart';
 import '../utils/json_path_util.dart';
 import '../core/errors/app_failure.dart'; // 🔥 引入结构化异常
 import 'media_resolver.dart';
+import 'media_sniffer.dart' show ResolvedMedia;
 
 extension XmlNodeExt on xml.XmlNode {
   String get textContent {
@@ -45,11 +46,14 @@ class SelectorEngine {
 
     try {
       final resp = await http.get(Uri.parse(url), headers: _httpHeaders).timeout(const Duration(seconds: 10));
-      if (resp.statusCode == 200) {
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final body = utf8.decode(resp.bodyBytes, allowMalformed: true);
-        if (!body.contains('cf-browser-verification') && body.length > 1000) {
-          return body;
-        }
+        final lowerBody = body.toLowerCase();
+        final isChallenge = lowerBody.contains('cf-browser-verification') ||
+            lowerBody.contains('just a moment...') ||
+            lowerBody.contains('enable javascript and cookies');
+        // 小型搜索结果页、空结果页也是合法 HTML，不能用 1 KB 阈值误判。
+        if (body.trim().isNotEmpty && !isChallenge) return body;
       }
     } catch (e) {
       debugPrint('[SelectorEngine] HTTP probe failed: $e');
@@ -315,7 +319,7 @@ class SelectorEngine {
   }
 
   // ==================== 4. 解析播放地址 ====================
-  Future<String> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
+  Future<ResolvedMedia> resolveEpisodeLink(AnimeRule rule, String episodeUrl) async {
     String extractedUrl = episodeUrl;
     if (rule.episodeLinkSelector.trim().isNotEmpty || rule.episodeLinkSelectorCss.trim().isNotEmpty) {
       try {
@@ -352,7 +356,7 @@ class SelectorEngine {
     final path = uri?.path.toLowerCase() ?? '';
     
     if (path.endsWith('.mp4') || path.endsWith('.m3u8') || path.endsWith('.flv') || path.endsWith('.avi') || path.endsWith('.mkv')) {
-      return extractedUrl;
+      return ResolvedMedia(url: extractedUrl, headers: Map<String, String>.from(_httpHeaders));
     }
 
     return await _resolver.resolve(extractedUrl);
@@ -373,7 +377,7 @@ class SelectorEngine {
 
   xml.XmlDocument _parseHtmlToXmlDoc(String rawHtml) {
     final htmlDoc = html_parser.parse(rawHtml);
-    htmlDoc.querySelectorAll('script, style, iframe, noscript').forEach((e) => e.remove());
+    // 不删除 script / iframe / noscript：部分站点把搜索数据、播放地址或章节入口放在这些节点中。
     String cleaned = htmlDoc.outerHtml;
 
     cleaned = cleaned

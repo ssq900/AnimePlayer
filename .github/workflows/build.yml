@@ -5,7 +5,12 @@ on:
     branches: [ "main", "master" ]
   pull_request:
     branches: [ "main", "master" ]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -43,6 +48,38 @@ jobs:
             sed -i 's#android:label="anime_aggregator"#android:label="anime_aggregator"\n        android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
           fi
           rm -f AndroidManifest_backup.xml
+
+          # Enable Android Picture-in-Picture for the native video surface.
+          python3 - << 'PYEOF'
+          import re
+          path = 'android/app/src/main/AndroidManifest.xml'
+          with open(path, 'r') as f:
+              manifest = f.read()
+          legacy_permissions = [
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>',
+          ]
+          for permission in legacy_permissions:
+              permission_name = permission.split('"')[1]
+              if permission_name not in manifest:
+                  manifest = re.sub(
+                      r'(<manifest\b[^>]*>)',
+                      r'\1\n    ' + permission,
+                      manifest,
+                      count=1,
+                      flags=re.S,
+                  )
+          if 'android:supportsPictureInPicture=' not in manifest:
+              manifest = re.sub(
+                  r'(<activity\b[^>]*?)>',
+                  r'\1 android:supportsPictureInPicture="true">',
+                  manifest,
+                  count=1,
+                  flags=re.S,
+              )
+          with open(path, 'w') as f:
+              f.write(manifest)
+          PYEOF
 
           cat << 'EOF' > android/settings.gradle.kts
           pluginManagement {

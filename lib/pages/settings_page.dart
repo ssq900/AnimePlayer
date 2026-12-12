@@ -11,12 +11,16 @@ import '../services/sync_service.dart'; // 保留以捕获 SyncConflictException
 import '../utils/animeko_adapter.dart';
 import '../utils/rule_migrator.dart';
 import 'rule_edit_page.dart';
+import 'rule_auto_wizard_page.dart';
+import 'plugin_center_page.dart';
 import 'debugger_page.dart';
+import 'source_health_page.dart';
 import 'history_page.dart';
 import 'download_page.dart';
 import 'settings_player_page.dart';
 import 'settings_danmaku_page.dart';
 import 'settings_appearance_page.dart';
+import 'local_media_page.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -32,6 +36,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _userController = TextEditingController();
   final _passController = TextEditingController();
   final _bgmUrlController = TextEditingController();
+  final _bgmTokenController = TextEditingController();
+  bool _bgmLoggedIn = false;
+  String _bgmAccountName = '';
   bool _syncing = false;
   bool _obscurePass = true;
 
@@ -66,11 +73,44 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _loadBgmSettings() async {
     final prefs = await SharedPreferences.getInstance();
+    final token = await BangumiService().readAccessToken();
     if (mounted) {
       setState(() {
         _bgmUrlController.text = prefs.getString('bangumi_api_url') ?? BangumiService.defaultBaseUrl;
+        _bgmTokenController.text = token ?? '';
+        _bgmLoggedIn = token != null && token.isNotEmpty;
       });
     }
+  }
+
+  Future<void> _loginBangumi() async {
+    try {
+      final profile = await BangumiService().validateAccessToken(_bgmTokenController.text);
+      if (!mounted) return;
+      setState(() {
+        _bgmLoggedIn = true;
+        _bgmAccountName = (profile['nickname'] ?? profile['username'] ?? profile['id']).toString();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bangumi 登录成功：$_bgmAccountName')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bangumi 登录失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    }
+  }
+
+  Future<void> _logoutBangumi() async {
+    await BangumiService().logout();
+    if (!mounted) return;
+    setState(() {
+      _bgmLoggedIn = false;
+      _bgmAccountName = '';
+      _bgmTokenController.clear();
+    });
   }
 
   Future<void> _saveWebdavSettings() async {
@@ -112,6 +152,142 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           SnackBar(content: Text('转换失败: $e'), backgroundColor: Colors.red),
         );
       }
+    }
+  }
+
+  // ==================== Animeko JSON 粘贴导入 ====================
+  Future<void> _importAnimekoJson() async {
+    final controller = TextEditingController();
+    try {
+      final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+      controller.text = clipboard?.text ?? '';
+      if (!mounted) return;
+      final raw = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('导入 Animeko JSON 订阅源'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('直接粘贴 Animeko 规则 JSON 内容。支持单条规则、规则数组，以及 rules / sources / items / data 包装结构。'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: controller,
+                  minLines: 8,
+                  maxLines: 14,
+                  keyboardType: TextInputType.multiline,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    hintText: '在此粘贴完整 JSON 内容…',
+                    border: OutlineInputBorder(),
+                    alignLabelWithHint: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final data = await Clipboard.getData(Clipboard.kTextPlain);
+                if (data?.text != null) controller.text = data!.text!;
+              },
+              child: const Text('重新粘贴剪贴板'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, controller.text),
+              child: const Text('解析 JSON'),
+            ),
+          ],
+        ),
+      );
+      if (raw == null || raw.trim().isEmpty || !mounted) return;
+      final decoded = jsonDecode(raw);
+      final dynamic candidates;
+      if (decoded is List) {
+        candidates = decoded;
+      } else if (decoded is Map<String, dynamic>) {
+        candidates = decoded['rules'] ?? decoded['sources'] ??
+            decoded['items'] ?? decoded['data'] ?? decoded;
+      } else {
+        throw const FormatException('JSON 顶层必须是对象或数组');
+      }
+      final entries = candidates is List ? candidates : [candidates];
+      final unique = <String, AnimeRule>{};
+      final errors = <String>[];
+      for (final entry in entries) {
+        if (entry is! Map<String, dynamic>) continue;
+        final rule = AnimekoAdapter.convert(entry);
+        if (rule == null || rule.baseUrl.trim().isEmpty) {
+          errors.add('有一条规则缺少可识别的搜索配置');
+          continue;
+        }
+        unique['${rule.name}|${rule.baseUrl}'] = rule;
+      }
+      final rules = unique.values.toList();
+      if (rules.isEmpty) {
+        throw FormatException(errors.isEmpty ? '没有识别到可用的 Animeko 搜索源' : errors.join('；'));
+      }
+      if (!mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('确认导入 Animeko 规则'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('识别到 ${rules.length} 条规则。确认后将添加到本地规则列表，不会覆盖其他规则。'),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: rules.map((rule) => ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.rule_folder_outlined),
+                      title: Text(rule.name),
+                      subtitle: Text(rule.baseUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    )).toList(),
+                  ),
+                ),
+                if (errors.isNotEmpty)
+                  Text('跳过 ${errors.length} 条无法识别的规则：${errors.join('；')}',
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认导入')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      var success = 0;
+      for (final rule in rules) {
+        if (await ref.read(ruleRepositoryProvider).upsertRule(rule)) success++;
+      }
+      await _loadRules();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已导入 $success / ${rules.length} 条 Animeko 规则')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Animeko JSON 解析失败：$e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      controller.dispose();
     }
   }
 
@@ -338,7 +514,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (e) {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('导入失败: $e'), backgroundColor: Colors.red));
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            icon: const Icon(Icons.cloud_off_outlined),
+            title: const Text('规则下载失败'),
+            content: Text('无法连接 Kazumi 规则仓库。应用已自动尝试备用镜像和重试。请检查网络连接，切换 Wi-Fi / 移动网络，或稍后再试。\n\n详细信息：$e'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+              FilledButton(onPressed: () { Navigator.pop(ctx); _downloadAndSave(fileName, ruleName); }, child: const Text('重试')),
+            ],
+          ),
+        );
       }
     }
   }
@@ -349,6 +536,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _userController.dispose();
     _passController.dispose();
     _bgmUrlController.dispose();
+    _bgmTokenController.dispose();
     super.dispose();
   }
 
@@ -381,6 +569,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.video_library_outlined, color: colorScheme.primary),
+              title: const Text('本地媒体库'),
+              subtitle: const Text('导入并管理本地视频，播放时可加载 SRT / VTT 字幕'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LocalMediaPage())),
+            ),
+          ),
+          const SizedBox(height: 12),
           // ==================== 1. 播放历史与视频源 ====================
           _buildSectionTitle('播放历史与视频源'),
           _buildCardGroup(
@@ -458,8 +656,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           onPressed: _showKazumiRules,
                         ),
                         ActionChip(
+                          avatar: const Icon(Icons.folder_open, size: 16),
+                          label: const Text('Animeko JSON 粘贴导入'),
+                          onPressed: _importAnimekoJson,
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.auto_awesome, size: 16),
+                          label: const Text('网址智能生成'),
+                          onPressed: () async {
+                            await Navigator.push(context, MaterialPageRoute(
+                              builder: (_) => const RuleAutoWizardPage(),
+                            ));
+                            _loadRules();
+                          },
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.extension, size: 16),
+                          label: const Text('插件中心'),
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(
+                            builder: (_) => const PluginCenterPage(),
+                          )),
+                        ),
+                        ActionChip(
                           avatar: const Icon(Icons.paste, size: 16),
-                          label: const Text('剪贴板导入'),
+                          label: const Text('JSON 剪贴板导入'),
                           onPressed: _importFromClipboard,
                         ),
                         ActionChip(
@@ -474,6 +694,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           avatar: const Icon(Icons.bug_report, size: 16),
                           label: const Text('调试器'),
                           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebuggerPage())),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.health_and_safety, size: 16),
+                          label: const Text('播放源健康检测'),
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SourceHealthPage())),
                         ),
                       ],
                     ),
@@ -587,6 +812,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         TextField(
                           controller: _bgmUrlController,
                           decoration: const InputDecoration(labelText: 'API 镜像地址', border: OutlineInputBorder()),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _bgmTokenController,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Bangumi Access Token',
+                            helperText: '在 Bangumi 授权后粘贴 Access Token；令牌加密保存在设备安全存储中。',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(_bgmLoggedIn
+                                  ? '已登录：${_bgmAccountName.isEmpty ? 'Access Token 已验证' : _bgmAccountName}'
+                                  : '未登录 Bangumi 账号'),
+                            ),
+                            if (_bgmLoggedIn)
+                              TextButton(onPressed: _logoutBangumi, child: const Text('退出登录'))
+                            else
+                              FilledButton(onPressed: _loginBangumi, child: const Text('验证并登录')),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         ElevatedButton.icon(

@@ -40,7 +40,11 @@ class RuleRepositoryImpl implements RuleRepository {
       baseUrl: converted['baseUrl'] ?? '',
       searchSelector: converted['searchSelector'] ?? '',
       animeLinkSelector: converted['animeLinkSelector'] ?? '',
+      searchNameSelector: converted['searchNameSelector'] ?? '',
+      searchResultSelector: converted['searchResultSelector'] ?? '',
       episodeListSelector: converted['episodeListSelector'] ?? '',
+      chapterRoadsSelector: converted['chapterRoadsSelector'] ?? '',
+      chapterResultSelector: converted['chapterResultSelector'] ?? '',
       episodeLinkSelector: converted['episodeLinkSelector'] ?? '',
       searchUrl: converted['searchUrl'] ?? '',
     );

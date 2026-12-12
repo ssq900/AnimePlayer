@@ -20,6 +20,7 @@ class SubtitleService {
 
   /// 解析 SRT 或 VTT 格式的字幕
   static List<SubtitleItem> parseSubtitleContent(String content) {
+    if (content.contains('[Events]') && content.contains('Dialogue:')) return _parseAss(content);
     final List<SubtitleItem> subtitles = [];
     
     // 将 Windows 换行符统一为 \n
@@ -60,6 +61,36 @@ class SubtitleService {
     }
 
     return subtitles;
+  }
+
+  static List<SubtitleItem> _parseAss(String content) {
+    final result = <SubtitleItem>[];
+    for (final line in content.split('\n')) {
+      if (!line.startsWith('Dialogue:')) continue;
+      final fields = line.substring('Dialogue:'.length).trim().split(',');
+      if (fields.length < 10) continue;
+      final start = _parseAssTime(fields[1].trim());
+      final end = _parseAssTime(fields[2].trim());
+      final text = fields.skip(9).join(',').replaceAll(r'\N', '\n')
+          .replaceAll(r'\n', '\n').replaceAll(RegExp(r'\{[^}]*\}'), '').trim();
+      if (text.isNotEmpty && end > start) {
+        result.add(SubtitleItem(start: start, end: end, text: text));
+      }
+    }
+    return result;
+  }
+
+  static Duration _parseAssTime(String value) {
+    final parts = value.split(':');
+    if (parts.length != 3) return Duration.zero;
+    final seconds = parts[2].split('.');
+    final centiseconds = seconds.length > 1
+        ? int.tryParse(seconds[1].padRight(2, '0').substring(0, 2)) ?? 0
+        : 0;
+    return Duration(hours: int.tryParse(parts[0]) ?? 0,
+      minutes: int.tryParse(parts[1]) ?? 0,
+      seconds: int.tryParse(seconds[0]) ?? 0,
+      milliseconds: centiseconds * 10);
   }
 
   static Duration _parseTime(String timeStr) {

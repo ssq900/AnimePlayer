@@ -40,7 +40,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
     _baseUrlCtrl = TextEditingController(text: widget.rule.baseUrl);
     _searchUrlCtrl = TextEditingController(text: widget.rule.searchUrl);
     _searchListCtrl = TextEditingController(text: widget.rule.searchSelector.isNotEmpty ? widget.rule.searchSelector : widget.rule.searchSelectorCss);
-    _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : widget.rule.animeLinkSelectorCss);
+    _searchNameCtrl = TextEditingController(text: widget.rule.searchNameSelector.isNotEmpty ? widget.rule.searchNameSelector : (widget.rule.searchNameSelectorCss.isNotEmpty ? widget.rule.searchNameSelectorCss : widget.rule.animeLinkSelectorCss));
     _searchResultCtrl = TextEditingController(text: widget.rule.searchResultSelector.isNotEmpty ? widget.rule.searchResultSelector : widget.rule.episodeListSelectorCss);
     _chapterRoadsCtrl = TextEditingController(text: widget.rule.chapterRoadsSelector);
     _chapterResultCtrl = TextEditingController(text: widget.rule.chapterResultSelector.isNotEmpty ? widget.rule.chapterResultSelector : widget.rule.episodeListSelector);
@@ -77,7 +77,8 @@ class _RuleEditPageState extends State<RuleEditPage> {
       baseUrl: _baseUrlCtrl.text.trim(),
       searchUrl: _searchUrlCtrl.text.trim(),
       searchSelector: _searchListCtrl.text.trim(),
-      searchNameSelector: _searchNameCtrl.text.trim(),
+      searchNameSelector: widget.rule.searchNameSelectorCss.isNotEmpty ? '' : _searchNameCtrl.text.trim(),
+      searchNameSelectorCss: widget.rule.searchNameSelectorCss.isNotEmpty ? _searchNameCtrl.text.trim() : widget.rule.searchNameSelectorCss,
       searchResultSelector: _searchResultCtrl.text.trim(),
       chapterRoadsSelector: _chapterRoadsCtrl.text.trim(),
       chapterResultSelector: _chapterResultCtrl.text.trim(),

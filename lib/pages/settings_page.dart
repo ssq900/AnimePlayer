@@ -14,6 +14,7 @@ import 'rule_edit_page.dart';
 import 'rule_auto_wizard_page.dart';
 import 'plugin_center_page.dart';
 import 'debugger_page.dart';
+import 'source_health_page.dart';
 import 'history_page.dart';
 import 'download_page.dart';
 import 'settings_player_page.dart';
@@ -693,6 +694,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           avatar: const Icon(Icons.bug_report, size: 16),
                           label: const Text('调试器'),
                           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DebuggerPage())),
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.health_and_safety, size: 16),
+                          label: const Text('播放源健康检测'),
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SourceHealthPage())),
                         ),
                       ],
                     ),

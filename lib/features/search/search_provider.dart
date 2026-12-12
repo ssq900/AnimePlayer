@@ -25,8 +25,7 @@ class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
 
     final repo = ref.read(searchRepositoryProvider);
     
-    final uniqueResults = <SearchResult>[];
-    final seenTitles = <String>{};
+    final completedByRule = <String, SearchResultWithFailure>{};
     final errors = <String>[];
 
     try {
@@ -35,12 +34,18 @@ class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
         // 如果用户在这期间又发起了新搜索，直接中断旧的流
         if (token != _currentSearchToken) return;
 
-        // 1. 处理成功的条目（去重）
-        for (final res in response.results) {
-          final cleanTitle = res.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-          if (!seenTitles.contains(cleanTitle)) {
-            seenTitles.add(cleanTitle);
-            uniqueResults.add(res);
+        completedByRule[response.rule.id] = response;
+        final orderedResponses = completedByRule.values.toList()
+          ..sort((a, b) {
+            final tier = a.rule.tier.compareTo(b.rule.tier);
+            return tier != 0 ? tier : b.rule.trustScore.compareTo(a.rule.trustScore);
+          });
+        final uniqueResults = <SearchResult>[];
+        final seenTitles = <String>{};
+        for (final item in orderedResponses) {
+          for (final result in item.results) {
+            final cleanTitle = result.title.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+            if (seenTitles.add(cleanTitle)) uniqueResults.add(result);
           }
         }
 
@@ -58,11 +63,11 @@ class SearchNotifier extends AsyncNotifier<List<SearchResult>> {
         state = AsyncData(List.from(uniqueResults));
       }
     } catch (e) {
-      if (token == _currentSearchToken && uniqueResults.isEmpty) {
+      if (token == _currentSearchToken && completedByRule.isEmpty) {
         state = AsyncError(e.toString(), StackTrace.current);
       }
     } finally {
-      if (token == _currentSearchToken && uniqueResults.isEmpty && errors.isNotEmpty) {
+      if (token == _currentSearchToken && completedByRule.values.every((item) => item.results.isEmpty) && errors.isNotEmpty) {
         // 如果全部失败且没有结果，也保持空列表，让顶部错误面板展示
         state = const AsyncData([]);
       }

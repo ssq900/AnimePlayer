@@ -8,9 +8,10 @@ import '../../services/storage_service.dart';
 class SearchResultWithFailure {
   final List<SearchResult> results;
   final AppFailure? failure;
-  final String ruleName; // 🔥 携带源名称，方便 UI 实时展示
-  
-  SearchResultWithFailure(this.results, this.ruleName, [this.failure]);
+  final String ruleName;
+  final AnimeRule rule;
+
+  SearchResultWithFailure(this.results, this.ruleName, this.rule, [this.failure]);
 }
 
 class SearchRepository {
@@ -30,7 +31,11 @@ class SearchRepository {
         return false;
       }
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        final tier = a.tier.compareTo(b.tier);
+        return tier != 0 ? tier : b.trustScore.compareTo(a.trustScore);
+      });
 
     if (activeRules.isEmpty) {
       yield* Stream.empty();
@@ -46,22 +51,22 @@ class SearchRepository {
         try {
           final list = await _engine.search(rule, keyword).timeout(const Duration(seconds: 15));
           _updateRuleHealth(rule, success: true);
-          result = SearchResultWithFailure(list, rule.name);
+          result = SearchResultWithFailure(list, rule.name, rule);
         } on TimeoutException {
           _updateRuleHealth(rule, success: false, errorMsg: '搜索超时');
-          result = SearchResultWithFailure([], rule.name, NetworkFailure('搜索超时'));
+          result = SearchResultWithFailure([], rule.name, rule, NetworkFailure('搜索超时'));
         } on AppException catch (e) {
           _updateRuleHealth(rule, success: false, errorMsg: e.message);
-          result = SearchResultWithFailure([], rule.name, SourceUnavailableFailure(e.message));
+          result = SearchResultWithFailure([], rule.name, rule, SourceUnavailableFailure(e.message));
         } catch (e) {
           final msg = e.toString();
           _updateRuleHealth(rule, success: false, errorMsg: msg);
           if (msg.contains('验证') || msg.contains('403')) {
-            result = SearchResultWithFailure([], rule.name, ChallengeFailure());
+            result = SearchResultWithFailure([], rule.name, rule, ChallengeFailure());
           } else if (msg.contains('解析') || msg.contains('XPath') || msg.contains('CSS')) {
-            result = SearchResultWithFailure([], rule.name, ParseFailure(msg, ParseStage.searchItems));
+            result = SearchResultWithFailure([], rule.name, rule, ParseFailure(msg, ParseStage.searchItems));
           } else {
-            result = SearchResultWithFailure([], rule.name, SourceUnavailableFailure(msg));
+            result = SearchResultWithFailure([], rule.name, rule, SourceUnavailableFailure(msg));
           }
         }
 

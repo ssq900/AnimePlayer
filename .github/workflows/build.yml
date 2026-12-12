@@ -122,6 +122,9 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
+      - name: Run unit tests
+        run: flutter test --reporter expanded
+
       - name: Force Upgrade file_picker compileSdk
         run: |
           find ~/.pub-cache/hosted/pub.dev -path "*file_picker*/android/build.gradle" -type f | while read -r file; do

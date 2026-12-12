@@ -208,9 +208,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final state = ref.watch(playbackControllerProvider);
     
     if (!state.isInitialized || state.controller == null) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Colors.black,
-        body: Center(child: CircularProgressIndicator()),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: state.errorMessage.isEmpty
+                ? const CircularProgressIndicator()
+                : Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.error_outline, color: Colors.white70, size: 42),
+                    const SizedBox(height: 12),
+                    Text(state.errorMessage, textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white)),
+                    const SizedBox(height: 16),
+                    OutlinedButton(onPressed: _initPlayer, child: const Text('重试')),
+                  ]),
+          ),
+        ),
       );
     }
 

@@ -34,15 +34,18 @@ class KazumiService {
     String baseUrl = kRule['searchURL'] ?? kRule['baseUrl'] ?? kRule['baseURL'] ?? '';
     String searchUrl = kRule['searchURL'] ?? '';
     
-    final searchSelector = kRule['searchList'] ?? kRule['searchResult'] ?? '';
-    final animeLinkSelector = kRule['searchName'] ?? kRule['searchResultItem'] ?? '';
+    final searchSelector = kRule['searchList'] ?? '';
+    // searchResult selects each result item/link; searchName extracts its title.
+    final animeLinkSelector = kRule['searchResult'] ?? kRule['searchResultItem'] ?? '';
+    final searchNameSelector = kRule['searchName'] ?? '';
     final episodeListSelector = kRule['chapterResult'] ?? '';
     final episodeLinkSelector = kRule['episodeLink'] ?? '';
 
     // 🔥 导入前的强校验
     if (baseUrl.isEmpty) throw RuleFormatException('规则缺少 BaseURL');
     if (searchSelector.isEmpty) throw RuleFormatException('规则缺少 SearchList (搜索容器)');
-    if (animeLinkSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName (番剧名称)');
+    if (animeLinkSelector.isEmpty) throw RuleFormatException('规则缺少 SearchResult (搜索结果链接选择器)');
+    if (searchNameSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName (番剧名称选择器)');
     
     // 如果 searchUrl 没有 {keyword}，尝试自动补全
     if (searchUrl.isNotEmpty && !searchUrl.contains('{keyword}')) {
@@ -55,6 +58,7 @@ class KazumiService {
       'searchUrl': searchUrl,
       'searchSelector': searchSelector,
       'animeLinkSelector': animeLinkSelector,
+      'searchNameSelector': searchNameSelector,
       'episodeListSelector': episodeListSelector,
       'episodeLinkSelector': episodeLinkSelector,
     };

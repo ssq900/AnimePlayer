@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:android_pip/android_pip.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../services/gallery_export_service.dart';
 import '../features/player/playback_controller.dart';
 import '../models/rule.dart';
@@ -423,6 +424,38 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     }
   }
 
+  Future<void> _openExternalPlayer() async {
+    final state = ref.read(playbackControllerProvider);
+    final url = state.sourceUrl;
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前媒体地址不能交给外部播放器')),
+        );
+      }
+      return;
+    }
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('没有可用的外部播放器')),
+        );
+      } else if (mounted && state.httpHeaders.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('提示：外部播放器不会自动继承网页 Cookie/请求头，部分防盗链线路可能无法播放')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('打开外部播放器失败：$error')),
+        );
+      }
+    }
+  }
+
   void _toggleDecoder() {
     final state = ref.read(playbackControllerProvider);
     if (state.player == null) return;
@@ -708,6 +741,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                         if (value == 'pick_video') _pickLocalVideo();
                         if (value == 'pick_sub') _pickLocalSubtitle();
                         if (value == 'toggle_decoder') _toggleDecoder();
+                        if (value == 'external_player') _openExternalPlayer();
                         if (value == 'download') _downloadCurrentMedia();
                         if (value == 'pip') _enterPictureInPicture();
                         if (value == 'capture') _captureCurrentFrame();
@@ -741,6 +775,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           value: 'toggle_decoder',
                           child: Text(state.useSoftwareDecoder ? '当前：软件解码 (切换硬件)' : '当前：硬件解码 (切换软件)'),
                         ),
+                        if (!isLocal) const PopupMenuItem(value: 'external_player', child: Text('用外部播放器打开')),
                         if (!isLocal) const PopupMenuItem(value: 'download', child: Text('下载到本地')),
                         if (Platform.isAndroid) const PopupMenuItem(value: 'pip', child: Text('画中画播放')),
                         const PopupMenuItem(value: 'capture', child: Text('截图当前画面')),

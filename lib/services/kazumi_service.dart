@@ -65,15 +65,26 @@ class KazumiService {
   }
 
   Map<String, dynamic> convertKazumiRule(Map<String, dynamic> kRule) {
-    String baseUrl = kRule['searchURL'] ?? kRule['baseUrl'] ?? kRule['baseURL'] ?? '';
-    String searchUrl = kRule['searchURL'] ?? '';
-    final searchSelector = kRule['searchList'] ?? kRule['searchResult'] ?? '';
-    final animeLinkSelector = kRule['searchName'] ?? kRule['searchResultItem'] ?? '';
-    final episodeListSelector = kRule['chapterResult'] ?? '';
-    final episodeLinkSelector = kRule['episodeLink'] ?? '';
-    if (baseUrl.isEmpty) throw RuleFormatException('规则缺少 BaseURL');
-    if (searchSelector.isEmpty) throw RuleFormatException('规则缺少 SearchList (搜索容器)');
-    if (animeLinkSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName (番剧名称)');
+    String searchUrl = (kRule['searchURL'] ?? kRule['searchUrl'] ?? '').toString().trim();
+    String baseUrl = (kRule['baseUrl'] ?? kRule['baseURL'] ?? searchUrl).toString().trim();
+    final searchSelector = (kRule['searchList'] ?? '').toString().trim();
+    final resultSelector = (kRule['searchResult'] ?? kRule['searchResultItem'] ?? '').toString().trim();
+    final nameSelector = (kRule['searchName'] ?? '').toString().trim();
+    final chapterRoads = (kRule['chapterRoads'] ?? '').toString().trim();
+    final chapterResult = (kRule['chapterResult'] ?? '').toString().trim();
+    final episodeLink = (kRule['episodeLink'] ?? '').toString().trim();
+
+    if (baseUrl.isEmpty && searchUrl.isNotEmpty) {
+      final uri = Uri.tryParse(searchUrl);
+      if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+        baseUrl = uri.origin;
+      }
+    }
+    if (baseUrl.isEmpty) throw RuleFormatException('规则缺少 BaseURL / SearchURL');
+    if (searchSelector.isEmpty) throw RuleFormatException('规则缺少 SearchList（搜索列表容器）');
+    if (resultSelector.isEmpty) throw RuleFormatException('规则缺少 SearchResult（搜索结果项）');
+    if (nameSelector.isEmpty) throw RuleFormatException('规则缺少 SearchName（番剧标题）');
+
     if (searchUrl.isNotEmpty && !searchUrl.contains('{keyword}')) {
       searchUrl = '$searchUrl{keyword}';
     }
@@ -82,9 +93,14 @@ class KazumiService {
       'baseUrl': baseUrl,
       'searchUrl': searchUrl,
       'searchSelector': searchSelector,
-      'animeLinkSelector': animeLinkSelector,
-      'episodeListSelector': episodeListSelector,
-      'episodeLinkSelector': episodeLinkSelector,
+      'searchResultSelector': resultSelector,
+      'animeLinkSelector': resultSelector,
+      'searchNameSelector': nameSelector,
+      'chapterRoadsSelector': chapterRoads,
+      'chapterResultSelector': chapterResult,
+      'episodeListSelector': chapterResult,
+      'episodeLinkSelector': episodeLink,
+      'fetchStrategy': 'direct',
     };
   }
 }

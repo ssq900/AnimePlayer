@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dandanplay_service.dart';
 
 // ==================== 数据模型 ====================
@@ -92,6 +93,43 @@ class BangumiCalendarDay {
 // ==================== API 服务 ====================
 class BangumiService {
   static const defaultBaseUrl = 'https://api.bgm.tv';
+
+  static const _secureStorage = FlutterSecureStorage();
+  static const _accessTokenKey = 'bangumi_access_token';
+
+  Future<String?> readAccessToken() => _secureStorage.read(key: _accessTokenKey);
+
+  Future<void> saveAccessToken(String token) async {
+    final value = token.trim();
+    if (value.isEmpty) {
+      await _secureStorage.delete(key: _accessTokenKey);
+    } else {
+      await _secureStorage.write(key: _accessTokenKey, value: value);
+    }
+    _fastestHost = null;
+  }
+
+  /// Validates a user-provided Bangumi OAuth access token against the public API.
+  Future<Map<String, dynamic>> validateAccessToken(String token) async {
+    final value = token.trim();
+    if (value.isEmpty) throw Exception('Access Token 不能为空');
+    final response = await http.get(
+      Uri.parse('$defaultBaseUrl/v0/me'),
+      headers: {..._headers, 'Authorization': 'Bearer $value'},
+    ).timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) {
+      throw Exception('Bangumi 账号验证失败（HTTP \${response.statusCode}）');
+    }
+    final data = jsonDecode(utf8.decode(response.bodyBytes));
+    if (data is! Map<String, dynamic> || data['id'] == null) {
+      throw Exception('Bangumi 返回的用户资料格式不正确');
+    }
+    await saveAccessToken(value);
+    return data;
+  }
+
+  Future<void> logout() => saveAccessToken('');
+
   
   // 内置高可用镜像池
   static const _mirrorHosts = [
@@ -147,13 +185,19 @@ class BangumiService {
     for (final host in hosts) {
       try {
         final url = Uri.parse('$host$path');
+        final accessToken = await readAccessToken();
+        final authHeaders = {
+          ..._headers,
+          if (accessToken != null && accessToken.isNotEmpty)
+            'Authorization': 'Bearer $accessToken',
+        };
         final request = isPost
             ? http.post(
                 url,
-                headers: {..._headers, 'Content-Type': 'application/json'},
+                headers: {...authHeaders, 'Content-Type': 'application/json'},
                 body: jsonEncode(body),
               )
-            : http.get(url, headers: _headers);
+            : http.get(url, headers: authHeaders);
         final response = await request.timeout(const Duration(seconds: 6));
         if (response.statusCode != 200) {
           lastError = 'HTTP ${response.statusCode} from $host';

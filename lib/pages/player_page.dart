@@ -78,7 +78,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           animeTitle: widget.animeTitle ?? widget.title ?? '未知番剧',
           episodeTitle: widget.episodeTitle ?? '未知剧集',
           ruleId: widget.rule?.id ?? '',
-        );
+        ).then((_) async {
+          if (_localVideoPath != null) await _loadSidecarSubtitle(_localVideoPath!);
+        });
       }
     });
   }

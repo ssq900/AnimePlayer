@@ -109,7 +109,7 @@ class AnimekoAdapter {
         isCssBased: !isJson,
         isJsonBased: isJson,
         fetchStrategy: 'direct',
-        tier: args['tier'] is num ? (args['tier'] as num).toInt().clamp(0, 3) : 1,
+        tier: args['tier'] is num ? (args['tier'] as num).toInt().clamp(0, 3).toInt() : 1,
       );
       rule.validate();
       return rule;

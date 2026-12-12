@@ -188,7 +188,7 @@ class BangumiService {
         final accessToken = await readAccessToken();
         final authHeaders = {
           ..._headers,
-          if (accessToken != null && accessToken.isNotEmpty)
+          if (host == defaultBaseUrl && accessToken != null && accessToken.isNotEmpty)
             'Authorization': 'Bearer $accessToken',
         };
         final request = isPost
